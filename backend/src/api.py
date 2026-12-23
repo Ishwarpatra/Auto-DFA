@@ -19,12 +19,15 @@ import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
-from typing import Optional, Dict, List, Any
+from typing import Annotated, Optional, Dict, List, Any
 
 from fastapi import FastAPI, HTTPException, Request, Depends, Security, UploadFile, File
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, field_validator, ValidationError as PydanticValidationError
+from pydantic import (
+    BaseModel, Field, field_validator, model_validator, ValidationError as PydanticValidationError
+)
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -120,6 +123,74 @@ app = FastAPI(
 # Register rate limiter
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+# --- Request Size Limits ---
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_JSON_BODY_BYTES = 64 * 1024
+# The multipart envelope around the image needs some room of its own.
+MAX_UPLOAD_BODY_BYTES = MAX_IMAGE_SIZE_BYTES + 64 * 1024
+MAX_REPORTED_ERRORS = 5
+
+
+def _too_large_detail(limit: int) -> Dict[str, str]:
+    return {
+        "error": "Request is too large.",
+        "error_type": "PayloadTooLarge",
+        "hint": f"The request body may be at most {limit} bytes."
+    }
+
+
+class BodySizeLimitMiddleware:
+    """
+    Refuse oversized request bodies before they are parsed.
+
+    FastAPI reads the whole body before it runs the API key check, so the
+    limit has to be enforced here. The declared Content-Length is checked
+    first, then the bytes actually received (chunked requests declare none).
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        is_upload = scope["path"].rstrip("/") == "/reverse-engineer"
+        limit = MAX_UPLOAD_BODY_BYTES if is_upload else MAX_JSON_BODY_BYTES
+
+        declared = dict(scope["headers"]).get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > limit:
+            response = JSONResponse({"detail": _too_large_detail(limit)}, status_code=413)
+            return await response(scope, receive, send)
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise HTTPException(status_code=413, detail=_too_large_detail(limit))
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """FastAPI's default 422 echoes the rejected input back; report only what was wrong."""
+    errors = [
+        {"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]}
+        for e in exc.errors()[:MAX_REPORTED_ERRORS]
+    ]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+# Added before CORS so that CORS wraps it and a browser can read the refusal.
+app.add_middleware(BodySizeLimitMiddleware)
 
 
 # --- CORS Configuration ---
@@ -471,7 +542,6 @@ async def export_dot(request: Request, query: QueryRequest):
 
 
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
-MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 @app.post("/reverse-engineer", response_model=ReverseEngineerResponse, dependencies=[Depends(verify_api_key)])
@@ -580,12 +650,23 @@ async def root():
 # Oracle endpoint: wraps core/oracle.py for production runtime monitoring
 # ---------------------------------------------------------------------------
 
+MAX_ORACLE_PATTERN_LENGTH = 50
+MAX_ORACLE_SYMBOLS = 36
+MAX_ORACLE_TEST_STRINGS = 500
+MAX_ORACLE_STRING_LENGTH = 100
+MAX_ORACLE_EXACT_LENGTH = 1000
+
+
 class OracleRequest(BaseModel):
     """Request model for oracle verification."""
-    op_type: str
-    pattern: str
-    alphabet: list[str] = ["0", "1"]
-    test_strings: list[str] = []
+    op_type: str = Field(max_length=32)
+    pattern: str = Field(max_length=MAX_ORACLE_PATTERN_LENGTH)
+    alphabet: List[Annotated[str, Field(min_length=1, max_length=1)]] = Field(
+        default=["0", "1"], min_length=1, max_length=MAX_ORACLE_SYMBOLS
+    )
+    test_strings: List[Annotated[str, Field(max_length=MAX_ORACLE_STRING_LENGTH)]] = Field(
+        default=[], max_length=MAX_ORACLE_TEST_STRINGS
+    )
 
     @field_validator("op_type")
     @classmethod
@@ -599,8 +680,20 @@ class OracleRequest(BaseModel):
             raise ValueError(f"Invalid op_type: {v}. Allowed: {sorted(allowed)}")
         return v.upper()
 
+    @model_validator(mode="after")
+    def limit_exact_length(self):
+        # The oracle builds example strings this long, so the number is a size too.
+        if self.op_type == "EXACT_LENGTH":
+            try:
+                length = int(self.pattern)
+            except ValueError:
+                return self  # not a number: the oracle matches nothing
+            if abs(length) > MAX_ORACLE_EXACT_LENGTH:
+                raise ValueError(f"EXACT_LENGTH may be at most {MAX_ORACLE_EXACT_LENGTH}.")
+        return self
 
-@app.post("/oracle/verify")
+
+@app.post("/oracle/verify", dependencies=[Depends(verify_api_key)])
 @limiter.limit("30/minute")
 async def oracle_verify(request: Request, body: OracleRequest):
     """
