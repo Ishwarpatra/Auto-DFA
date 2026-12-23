@@ -261,7 +261,9 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
                 result["status"] = Status.PASS
             elif is_valid and not oracle["oracle_pass"]:
                 result["status"] = Status.ORACLE_FAIL
-                result["error"] = f"Oracle failures: accept={oracle['accept_failures'][:2]}, reject={oracle['reject_failures'][:2]}"
+                result["error"] = (f"Oracle failures: accept={oracle['accept_failures'][:2]}, "
+                                   f"reject={oracle['reject_failures'][:2]}" if oracle["checked"]
+                                   else "No expected string was compared with the DFA")
             else:
                 result["status"] = Status.FAIL
                 result["error"] = error_msg or "Validation failed"
@@ -295,15 +297,20 @@ def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
     out = {"oracle_pass": True, "accept_failures": [], "reject_failures": [], "oracle_source": "test_case",
            "checked": 0}
 
-    # TestCase.to_dict() writes this as the string "true" or "false"
-    if str(case.get("is_contradiction")).strip().lower() == "true":
-        return out
+    # "contradiction" claims that no string at all is accepted; listed strings are
+    # compared as well. TestCase.to_dict() writes the flag as "true" or "false".
+    contradiction = str(case.get("is_contradiction")).strip().lower() == "true"
+    if contradiction:
+        out["checked"] += 1
+        if _accepts_something(dfa):
+            out["oracle_pass"] = False
+            out["accept_failures"].append("(the case says no string is accepted, but the DFA accepts some)")
 
     must_accept = case.get("must_accept", "")
     must_reject = case.get("must_reject", "")
 
     # If test case has no oracle strings, generate them dynamically
-    if not must_accept and not must_reject:
+    if not must_accept and not must_reject and not contradiction:
         out["oracle_source"] = "dynamic_generation"
         try:
             pattern = extract_quoted_pattern(case["prompt"])
@@ -330,7 +337,21 @@ def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
                 out["oracle_pass"] = False
                 failures.append(s)
 
+    # an answer that was compared with nothing has not been verified
+    if not out["checked"]:
+        out["oracle_pass"] = False
+
     return out
+
+
+def _accepts_something(dfa: DFA) -> bool:
+    reached, queue = {dfa.start_state}, [dfa.start_state]
+    for state in queue:
+        for following in dfa.transitions.get(state, {}).values():
+            if following not in reached:
+                reached.add(following)
+                queue.append(following)
+    return any(state in dfa.accept_states for state in reached)
 
 
 # ---------------------------------------------------------------------------

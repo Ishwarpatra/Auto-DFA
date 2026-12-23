@@ -193,6 +193,14 @@ def _unify_phrasing(text: str) -> str:
     text = _sub(r"\bmodulo\b", "mod", text)
     text = _sub(r"\bequals\b|\bequal to\b(?= \d)", "is", text)
     text = _sub(r"\bis is\b", "is", text)
+    # "contains 00 as a substring" is "contains substring 00"
+    text = _sub(r"(?<!start )(?<!starts )(?<!starting )(?<!begin )(?<!begins )(?<!beginning )(?<!end )(?<!ends )"
+                r"(?<!ending )\b(contains?|containing|includes?|including|has|have|having|with|without|excluding)( no)? "
+                r"(\u00a7\d+\u00a7|[0-9]+|[abc]+) as (?:a )?sub-?string\b", r"\1\2 substring \3", text)
+    # "the number of 1s is 2 or more": the number is named, so this can only compare it
+    for words, meaning in (("more", "at least"), ("less|fewer", "at most")):
+        text = _sub(rf"\b(number of \S+ (?:is )?)({_NUM}) or (?:{words})(?=$| and\b| or\b)",
+                    rf"\1{meaning} \2", text)
     text = _sub(r"\bgreater than or is\b|\bgreater than or equal to\b", "at least", text)
     text = _sub(r"\b(?:less|fewer) than or is\b|\b(?:less|fewer) than or equal to\b", "at most", text)
     text = _sub(r"\b(?:no|not) more than\b", "at most", text)
@@ -220,14 +228,15 @@ _LEAD_IN = (
     r"(?:(?:that|which|to|for)\b ?)?"
     r"(?:(?:accepts?|accepting|recogni[sz]es?|recogni[sz]ing|matches|matching)\b ?)?"
     r"(?:only )?"
-    r"(?:(?:the )?(?:language|set) (?:of )?)?"
-    r"(?:consisting of )?"
+    r"(?:(?:the )?(?:language|set) )?"
+    r"(?:(?:consisting )?of (?=(?:(?:all|the|every|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
+    r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?)\b))?"
 )
 
 _VERB_WITH = r"(?:starts?|starting|begins?|beginning|initiates?|initiating|ends?|ending|terminates?|terminating) (?:with|in)\b"
 
 _SUBJECT = (
-    r"^(?:(?:all|the|every|any|those|a|an) )*"
+    r"^(?:(?:all|the|every|each|any|those|a|an) )*"
     r"(?:(?P<base>binary|ternary|decimal|hexadecimal|hex) )?"
     r"(?:(?P<noun>strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?)(?![\w-]) ?)?"
     r"(?:(?:that|which|where|whose|such that|in which) )?"
@@ -265,6 +274,11 @@ class Atom:
     noun: str = ""                 # "substring", "letter" ... written before the pattern
     article: bool = False          # a bare object written as "a 11"
     loose_run: bool = False        # "consecutive 'ab'" without saying how many times
+    # How the clause was worded. A later clause may only leave out what this settles.
+    verb: str = ""                 # the verb it starts with, "" if it has none
+    form: str = ""                 # "named" (number of 1s), "listed" (two 1s), "adjective" (even number of 1s)
+    names_value: bool = False      # it says whose divisibility it means
+    own_subject: bool = False      # it names strings of its own: "or strings with ..."
 
 
 # "is" is a word, never the plural of the letter i.
@@ -293,6 +307,18 @@ _END_VERB = (
     r"|(?:(?:has|have|having|with) (?:the |a )?)?suffix(?:ed (?:by|with))?"
     r"|right-anchored by|last (?:symbol|letter|character|digit|bit) is)"
 )
+
+
+def _form(text: str) -> str:
+    """Which way a count is worded. Only the same wording can be left out next time."""
+    verb = rf"(?:{_CONTAINS_VERB} )?"
+    if re.match(rf"{verb}(?:(?:a|an|the) )?(?:(?:number|count|amount|quantity) of|# of)\b", text, re.I):
+        return "named"
+    if re.match(rf"{verb}{_CMP} {_N} ", text, re.I):
+        return "listed"
+    if re.match(rf"{verb}(?:an? )?(?:even|odd) (?:number|count|amount|quantity) of\b", text, re.I):
+        return "adjective"
+    return ""
 
 
 class _Clause:
@@ -550,6 +576,12 @@ class _Clause:
                         and subject[0].strip().lower() not in ("", "a", "an", "the")):
                     break
                 atom.negated = atom.explicit_not = negated
+                verb = re.match(rf"{_CONTAINS_VERB}\b", text, re.I)
+                atom.verb = verb[0].lower() if verb else "no" if no_after_verb or without else ""
+                atom.form = _form(text)
+                if atom.kind in ("LENGTH", "LENGTH_MOD"):
+                    unit = re.search(r"\b(letter|digit|bit)s?\b", text, re.I)
+                    atom.unit = unit[1].lower() if unit else None
                 # only "no consecutive '01'" is a settled way to say "never 0101"
                 if atom.loose_run and not (no_after_verb or without):
                     _fail(_substring_or_run(atom.pattern[:len(atom.pattern) // 2]))
@@ -647,8 +679,13 @@ def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
     texts = [t[4:] if but else t for t, but in zip(texts, after_but)]
     texts = [re.sub(r"^(?:either|both|also) ", "", t, flags=re.I) for t in texts]
     atoms = [parser.parse(t) for t in texts]
-    if operator == "AND" and any(re.match(_OWN_SUBJECT, t, re.I) for t in texts[1:]):
+    for text, atom in zip(texts, atoms):
+        atom.names_value = bool(re.search(_NAMES_VALUE, text, re.I))
+        atom.own_subject = bool(re.match(_NEW_STRINGS, text, re.I))
+    if operator == "AND" and any(re.match(_OWN_SUBJECT, t, re.I) and not re.match(_SAME_STRING, t, re.I)
+                                 for t in texts[1:]):
         _fail(_TWO_SETS)
+    _check_follow_ons(atoms, operator)
 
     negated_text = None
     for text, atom, but in zip(texts, atoms, after_but):
@@ -684,6 +721,48 @@ _OWN_SUBJECT = (
 )
 
 
+# "the string ends with 1" is about the string already being described.
+_SAME_STRING = (r"(?:the|each|every|all(?: the)?) (?:binary )?(?:strings?|words?|inputs?) (?:also )?(?:must |should )?"
+                r"(?:starts?|ends?|begins?|contains?|includes?|has|have|is|are|does|do|terminates?|initiates?|consists?)\b")
+_NEW_STRINGS = (r"(?:(?:the|a|an|only|just|then|all|every|any|each|other) )*"
+                r"(?:(?:binary|ternary|decimal|hexadecimal|hex) )?"
+                r"(?:strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?|those|ones|others)(?![\w-])")
+_NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
+                r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
+_QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
+               "BARE_PLURAL")
+_COUNTED = ("COUNT", "PARITY", "COUNT_MOD", "CONSECUTIVE")
+# Clauses that say by themselves what they are about.
+_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "EVERYTHING")
+_FRAGMENTS = ("BARE_START", "BARE_END", "BARE_SAME", "BARE_BOUND", "BARE_COUNT", "BARE_PLURAL", "BARE_OBJECT")
+
+
+def _check_follow_ons(atoms: List[Atom], operator: str) -> None:
+    """
+    A clause after "and" or "or" is accepted only if what it is about is settled.
+    Anything not listed here is refused; _join settles the fragments.
+    """
+    for i, atom in enumerate(atoms[1:], 1):
+        before = [a.kind for a in atoms[:i]]
+        if atom.kind in _COMPLETE or atom.kind in _FRAGMENTS:
+            continue
+        if atom.kind == "DIVISIBLE":
+            # after a length or a count, "divisible by 3" may be about that quantity
+            if atom.names_value or not any(kind in _QUANTITIES for kind in before):
+                continue
+            _fail("It is not clear what is divisible. Say \"length is divisible by 3\", "
+                  "\"number of 1s is divisible by 3\" or \"the binary value is divisible by 3\".")
+        if atom.kind in _COUNTED:
+            # "starts with 1 or at least two 0s" may mean "starts with at least two 0s"
+            if atom.own_subject or not any(kind in ("STARTS", "ENDS", "BARE_START", "BARE_END") for kind in before):
+                continue
+            if atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND")):
+                continue
+            _fail("It is not clear whether this belongs to \"starts\" or \"ends\". Add a verb, for example "
+                  "\"... or contains two consecutive 0s\" or \"... and has at least two 0s\".")
+        _fail(f"These conditions cannot be combined. {_EXAMPLES}")
+
+
 def _substring_or_run(pattern: str) -> str:
     shown = pattern if len(pattern) <= 12 else pattern[:9] + "..."
     return (f"\"consecutive {shown}\" could mean the substring {shown} or {shown} twice in a row. Say "
@@ -704,6 +783,8 @@ def _narrows(previous: Atom, pattern: str) -> bool:
 
 def _stands_alone(text: str, negated_text: str, operator: str) -> bool:
     """Is this clause, which follows a negated one, clearly outside the negation?"""
+    if re.match(_SAME_STRING, text, re.I):
+        return True
     if re.match(r"(?:starts|ends|begins|contains|includes|has|terminates|initiates|is|are|it|they|that|which)\b"
                 r"|(?:(?:the|its) )?(?:length|(?:number|count) of \S+) (?:is|mod)\b"
                 r"|(?:the )?(?:first|last) (?:symbol|letter|character|digit|bit) is\b", text, re.I):
@@ -754,7 +835,9 @@ def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
 
         elif atom.kind == "BARE_BOUND":
             # "length at least 2 and at most 4": the second bound completes a range
-            if previous is None or previous.kind not in ("LENGTH", "COUNT") or not (
+            # "at least two 1s and at most 4" does not say at most 4 of what
+            if previous is None or not (previous.kind == "LENGTH" or (previous.kind == "COUNT"
+                                                                      and previous.form == "named")) or not (
                     (previous.high is None and atom.low is None) or (previous.low is None and atom.high is None)):
                 raise NotUnderstood(incomplete)
             if previous.negated or atom.negated:
@@ -763,20 +846,20 @@ def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
 
         elif atom.kind == "BARE_COUNT":
             # "at least two a's and two b's"
-            if previous is None or previous.kind != "COUNT" or not previous.cmp:
+            if previous is None or previous.kind != "COUNT" or previous.form != "listed":
                 raise NotUnderstood(incomplete)
             if previous.negated or atom.negated:
                 _fail(_AMBIGUOUS_NOT)
             low, high = parser.bounds(previous.cmp, atom.low or 0)  # a BARE_COUNT has a number
-            out.append(Atom("COUNT", pattern=atom.pattern, low=low, high=high, cmp=previous.cmp))
+            out.append(Atom("COUNT", pattern=atom.pattern, low=low, high=high, cmp=previous.cmp, form="listed"))
 
         elif atom.kind == "BARE_PLURAL":
             # "even number of 0s and 1s": each of them
-            if previous is None or previous.kind != "PARITY" or operator != "AND":
+            if previous is None or previous.kind != "PARITY" or previous.form != "adjective" or operator != "AND":
                 raise NotUnderstood(incomplete)
             if previous.negated or atom.negated:
                 _fail(_AMBIGUOUS_NOT)
-            out.append(Atom("PARITY", pattern=atom.pattern, low=previous.low))
+            out.append(Atom("PARITY", pattern=atom.pattern, low=previous.low, form="adjective"))
 
         elif atom.kind == "BARE_OBJECT":
             # "contains 'ab' or 'ba'", "contains 00 but not 11"
@@ -871,7 +954,7 @@ def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
                   "they use, for example \"binary strings divisible by 4\".")
         if any(a.kind == "EVERYTHING" for a in atoms):
             raise NotUnderstood("Name the alphabet, for example \"all strings over {a,b}\".")
-        if any(a.unit in ("letter", "digit") for a in atoms):
+        if any(a.kind == "SAME_ENDS" and a.unit in ("letter", "digit") for a in atoms):
             _fail("Name the alphabet, for example \"over {a,b}\".")
 
     if declared:
@@ -883,6 +966,15 @@ def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
             _fail(f"'{missing[0]}' is not in the alphabet {{{', '.join(alphabet)}}}.")
     else:
         alphabet = _conventional_alphabet(used)
+
+    for unit in (a.unit for a in atoms):
+        # "at least 2 letters" is not the length once digits are possible too
+        covers = {"letter": all(c.isalpha() for c in alphabet),
+                  "digit": all(c.isdigit() for c in alphabet) or set(alphabet) == set(NAMED_ALPHABETS["hex"]),
+                  "bit": set(alphabet) <= {"0", "1"}}
+        if not covers.get(unit or "", True):
+            _fail(f"Not every symbol of {{{', '.join(alphabet[:10])}}} is a {unit}. Say \"symbols\" for the length, "
+                  f"or name the symbols to count.")
 
     if len(alphabet) > MAX_ALPHABET:
         _fail(f"Alphabets with more than {MAX_ALPHABET} symbols are not supported.")

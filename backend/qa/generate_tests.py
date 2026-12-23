@@ -404,6 +404,10 @@ def generate_composite_tests(count: int) -> List[Dict[str, Any]]:
         if logic == "and" and op1 == op2 and op1 != "CONTAINS":
             continue
 
+        # after a length, a bare "divisible by 3" could be about the length
+        if op1 == "EXACT_LENGTH" and op2 == "DIVISIBLE_BY":
+            part2_phrase = f"the value is {part2_phrase}"
+
         prompt = f"{header}{part1_phrase} {logic} {part2_phrase}"
         is_contradiction = detect_contradiction(prompt)
 

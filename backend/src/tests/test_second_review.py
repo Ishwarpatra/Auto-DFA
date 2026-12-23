@@ -418,6 +418,13 @@ def verify_rows(tmp_path, *rows):
     "ends with '01',selftest,ENDS_WITH,easy,c01,,false",
     # the empty string, listed inside a non-empty field, is still checked
     "ends with '01',selftest,ENDS_WITH,easy,;01,,false",
+    # nothing to compare with: a prompt alone, or a type that needs strings written out
+    "ends with '01',selftest,,easy,,,false",
+    "strings of length 3,selftest,EXACT_LENGTH,easy,,,false",
+    # "contradiction" claims no string is accepted; the listed strings are still compared
+    "ends with '01',selftest,ENDS_WITH,easy,10,01,true",
+    "ends with '01',selftest,ENDS_WITH,easy,01,,true",
+    "ends with '01',selftest,ENDS_WITH,easy,,,true",
 ])
 def test_a_wrong_expectation_fails_the_run(tmp_path, row):
     assert verify_rows(tmp_path, row) == (1, ["ORACLE_FAIL"])
@@ -428,7 +435,6 @@ def test_a_wrong_expectation_fails_the_run(tmp_path, row):
     "ends with '01',A,ENDS_WITH,easy,01,,false",
     "ends with '01',A,ENDS_WITH,easy,,,false",
     "ends with '01',A,ENDS_WITH,easy,101;001,;10,false",
-    "ends with '01',A,ENDS_WITH,easy,10,01,true",
 ])
 def test_a_right_or_empty_expectation_passes(tmp_path, row):
     assert verify_rows(tmp_path, row) == (0, ["PASS"])
