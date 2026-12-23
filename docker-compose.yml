@@ -8,12 +8,12 @@ services:
       dockerfile: src/Dockerfile
     container_name: autodfa-backend
     ports:
-      # Loopback only: other machines reach the API through nginx on port 5173.
+      # Loopback only: there is no authentication (see API_KEY below).
       - "127.0.0.1:8000:8000"
     environment:
-      # Required: a blank key makes the API refuse every request. Set it in the
-      # shell or in .env (see .env.example).
-      - API_KEY=${API_KEY:?set API_KEY}
+      # API_KEY is deliberately not passed: the web page sends no key, so setting one
+      # makes every request from it fail with 401. Until the page can log in,
+      # authentication is off and both ports are published on loopback only.
       # Passed through only when set; image upload needs one of them.
       - GEMINI_API_KEY
       - OPENROUTER_API_KEY
@@ -49,7 +49,9 @@ services:
         VITE_API_URL: ""
     container_name: autodfa-frontend
     ports:
-      - "5173:80"
+      # Loopback only: there is no authentication, and this port also reaches the
+      # whole API, image upload included, through /api/.
+      - "127.0.0.1:5173:80"
     networks:
       default:
         ipv4_address: 172.28.0.10

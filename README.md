@@ -141,11 +141,14 @@ The frontend will be available at `http://localhost:5173`.
 ### Docker
 
 ```bash
-cp .env.example .env   # then set API_KEY in .env
 docker compose up -d --build --wait
 ```
 
-`API_KEY` is required: compose will not start without it, and the API refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`) that do not send it as `X-API-Key`. The web page does not send a key yet, so **in the Docker setup the page loads but cannot generate**; call the API with the header instead. How the page should log in is still undecided. The setup in steps 1 and 2 above runs without a key.
+Then open `http://localhost:5173`. For image upload, first copy `.env.example` to `.env` and set `GEMINI_API_KEY` or `OPENROUTER_API_KEY`.
+
+**This setup is for one machine only.** It has no authentication, so the web page (5173) and the API (8000) are both published on `127.0.0.1` and other computers cannot reach them. Do not publish them more widely.
+
+**Setting `API_KEY` breaks the web page.** The API then refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`) that lack a matching `X-API-Key` header, and the page sends none, so every request from it gets 401. Compose therefore does not pass `API_KEY` to the containers. This stays so until it is decided how the page logs in.
 
 ---
 
