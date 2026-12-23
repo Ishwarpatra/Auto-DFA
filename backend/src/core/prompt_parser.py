@@ -230,7 +230,7 @@ _LEAD_IN = (
     r"(?:only )?"
     r"(?:(?:the )?(?:language|set) )?"
     r"(?:(?:consisting )?of (?=(?:(?:all|the|every|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
-    r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?)\b))?"
+    r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?|multiples of)\b))?"
 )
 
 _VERB_WITH = r"(?:starts?|starting|begins?|beginning|initiates?|initiating|ends?|ending|terminates?|terminating) (?:with|in)\b"
@@ -279,6 +279,7 @@ class Atom:
     form: str = ""                 # "named" (number of 1s), "listed" (two 1s), "adjective" (even number of 1s)
     names_value: bool = False      # it says whose divisibility it means
     own_subject: bool = False      # it names strings of its own: "or strings with ..."
+    leading_not: bool = False      # it was negated by a "not" or "never" in front
 
 
 # "is" is a word, never the plural of the letter i.
@@ -576,6 +577,7 @@ class _Clause:
                         and subject[0].strip().lower() not in ("", "a", "an", "the")):
                     break
                 atom.negated = atom.explicit_not = negated
+                atom.leading_not = bool(prefix)
                 verb = re.match(rf"{_CONTAINS_VERB}\b", text, re.I)
                 atom.verb = verb[0].lower() if verb else "no" if no_after_verb or without else ""
                 atom.form = _form(text)
@@ -679,6 +681,9 @@ def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
     texts = [t[4:] if but else t for t, but in zip(texts, after_but)]
     texts = [re.sub(r"^(?:either|both|also) ", "", t, flags=re.I) for t in texts]
     atoms = [parser.parse(t) for t in texts]
+    if any(re.match(_WITHOUT_NOUN, t, re.I) for t in texts[1:]):
+        _fail("\"those with\" may repeat \"starts with\" or mean containing. Say which, for example "
+              "\"or contains 00\" or \"or starts with 00\".")
     for text, atom in zip(texts, atoms):
         atom.names_value = bool(re.search(_NAMES_VALUE, text, re.I))
         atom.own_subject = bool(re.match(_NEW_STRINGS, text, re.I))
@@ -727,6 +732,8 @@ _SAME_STRING = (r"(?:the|each|every|all(?: the)?) (?:binary )?(?:strings?|words?
 _NEW_STRINGS = (r"(?:(?:the|a|an|only|just|then|all|every|any|each|other) )*"
                 r"(?:(?:binary|ternary|decimal|hexadecimal|hex) )?"
                 r"(?:strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?|those|ones|others)(?![\w-])")
+# "those with 00", "any with 00": a determiner and no noun
+_WITHOUT_NOUN = r"(?:(?:all|those|any|every|each) )+(?:not )?with\b"
 _NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
                 r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
 _QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
@@ -756,7 +763,14 @@ def _check_follow_ons(atoms: List[Atom], operator: str) -> None:
             # "starts with 1 or at least two 0s" may mean "starts with at least two 0s"
             if atom.own_subject or not any(kind in ("STARTS", "ENDS", "BARE_START", "BARE_END") for kind in before):
                 continue
-            if atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND")):
+            # "ends with 0 but not with two consecutive 0s" may only mean "does not end with 00"
+            run_after_not_with = atom.kind == "CONSECUTIVE" and atom.leading_not and atom.verb == "with"
+            if not run_after_not_with and (
+                    atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND"))):
+                continue
+            # "and an even number of 0s" is no beginning or ending; "two 0s in a row" can be one
+            bounded = atom.kind == "COUNT" and atom.cmp in ("at least", "at most", "more than", "fewer than")
+            if (bounded or atom.kind == "PARITY") and not atom.verb and not atom.negated and operator == "AND":
                 continue
             _fail("It is not clear whether this belongs to \"starts\" or \"ends\". Add a verb, for example "
                   "\"... or contains two consecutive 0s\" or \"... and has at least two 0s\".")
@@ -835,9 +849,11 @@ def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
 
         elif atom.kind == "BARE_BOUND":
             # "length at least 2 and at most 4": the second bound completes a range
-            # "at least two 1s and at most 4" does not say at most 4 of what
-            if previous is None or not (previous.kind == "LENGTH" or (previous.kind == "COUNT"
-                                                                      and previous.form == "named")) or not (
+            # "at least two 1s and at most 4" means 1s only if "and", with nothing else to bound
+            counted = previous is not None and previous.kind == "COUNT" and (
+                previous.form == "named" or previous.form == "listed" and operator == "AND"
+                and not any(a.kind in _QUANTITIES for a in out[:-1]))
+            if previous is None or not (previous.kind == "LENGTH" or counted) or not (
                     (previous.high is None and atom.low is None) or (previous.low is None and atom.high is None)):
                 raise NotUnderstood(incomplete)
             if previous.negated or atom.negated:

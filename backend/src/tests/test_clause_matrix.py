@@ -119,6 +119,8 @@ def bare_shapes(joiner):
         shapes["at most 4"]["count_named"] = count("1", lambda n: n <= 4)
         shapes["at most 1"] = {"length_min": lambda s: len(s) <= 1, "length_unit": lambda s: len(s) <= 1,
                                "count_named": count("1", lambda n: n <= 1)}
+        if not joiner.startswith("or"):
+            shapes["at most 4"]["count_listed"] = count("1", lambda n: n <= 4)
         shapes["two 0s"]["count_listed"] = count("0", lambda n: n >= 2)
         shapes["3 0s"]["count_listed"] = count("0", lambda n: n >= 3)
         if not joiner.startswith("or"):
@@ -223,7 +225,6 @@ QUOTED = [
     "length is a multiple of 2 or a multiple of 3",
     "the length of the string is divisible by 2 or is a multiple of 3",
     "number of 1s is at least 2 and the number is even",
-    "strings with at least 2 1s and at most 4",
     "starts with 1 or at least two 0s",
     "ends with 1 or with an even number of 0s",
     "language consisting of at least two a's",
@@ -310,3 +311,71 @@ def test_a_beginning_or_ending_as_a_substring_is_refused(prompt):
 def test_an_unnamed_subject_is_refused(prompt):
     with pytest.raises(ValueError):
         analyst.analyze(prompt)
+
+
+ZEROS_EVEN = count("0", lambda n: n % 2 == 0)
+
+
+@pytest.mark.parametrize("prompt", [
+    # "not with" after a beginning or ending may only mean "does not end with 00"
+    "ends with 0 but not with two consecutive 0s",
+    "ends with 0 and not with two consecutive 0s",
+    "starts with 1 but not with three consecutive 1s",
+    "starts with 1 but not with consecutive 1s",
+    "strings that end with 1 but never with two 1s in a row",
+    "strings that start and end with 0 but not with two consecutive 0s",
+    # a run, unlike a parity or a bound, can be a beginning or an ending
+    "starts with 1 and two consecutive 0s",
+    "starts with 1 and at least two consecutive 0s",
+    "starts with 1 or an even number of 0s",
+    "ends with 0 and not at least two 0s",
+    # "those with" may repeat "starts with" or mean containing
+    "starts with 1 or those with 00",
+    "strings that start with 1 or all with 00",
+    "strings that end with 1 or any with 00",
+    "starts with 1 or those with at least two 0s",
+    # the bound could belong to either quantity
+    "length at least 4 and at least two 1s and at most 5",
+    "at least two a's and two b's and at most three",
+    "strings with at least two 0s or at most three",
+])
+def test_fourth_review_prompts_are_refused(prompt):
+    with pytest.raises(ValueError):
+        analyst.analyze(prompt)
+
+
+@pytest.mark.parametrize("prompt,predicate", [
+    ("starts with 1 and with no consecutive 1s", lambda s: s.startswith("1") and "11" not in s),
+    ("ends with 0 but with no two consecutive 0s", lambda s: s.endswith("0") and "00" not in s),
+    ("starts with 1 and an even number of 0s", lambda s: s.startswith("1") and ZEROS_EVEN(s)),
+    ("strings ending with 1 and an even number of 0s", lambda s: s.endswith("1") and ZEROS_EVEN(s)),
+    ("starts with 1 and an odd number of 0s", lambda s: s.startswith("1") and s.count("0") % 2 == 1),
+    ("strings that start and end with 1 and an even number of 0s",
+     lambda s: s.startswith("1") and s.endswith("1") and ZEROS_EVEN(s)),
+    ("starts with 1 and at least two 0s", lambda s: s.startswith("1") and s.count("0") >= 2),
+    ("ends with 0 but at most two 1s", lambda s: s.endswith("0") and s.count("1") <= 2),
+    ("strings with at least two 0s and at most three", lambda s: 2 <= s.count("0") <= 3),
+    ("strings with at least 2 1s and at most 4", lambda s: 2 <= s.count("1") <= 4),
+    ("starts with 1 and at least two 0s and at most three",
+     lambda s: s.startswith("1") and 2 <= s.count("0") <= 3),
+    ("set of all multiples of 3", lambda s: value(s) % 3 == 0),
+    ("the set of multiples of 3", lambda s: value(s) % 3 == 0),
+    ("DFA for the language of binary multiples of 3", lambda s: value(s) % 3 == 0),
+])
+def test_fourth_review_wordings_are_answered(prompt, predicate):
+    assert wrong_word(analyst.analyze(prompt), predicate) is None
+
+
+AB_WORDS = ["".join(t) for n in range(8) for t in itertools.product("ab", repeat=n)]
+
+
+@pytest.mark.parametrize("prompt,predicate", [
+    ("starts with a and at least one b", lambda s: s.startswith("a") and "b" in s),
+    ("at least 2 a's and at most 3", lambda s: 2 <= s.count("a") <= 3),
+    ("at least two a's but not more than four", lambda s: 2 <= s.count("a") <= 4),
+    ("at most 3 a's and at least 1", lambda s: 1 <= s.count("a") <= 3),
+])
+def test_fourth_review_wordings_over_a_and_b(prompt, predicate):
+    spec = analyst.analyze(prompt)
+    assert sorted(spec.alphabet) == ["a", "b"]
+    assert [w for w in AB_WORDS if validator.get_truth(w, spec) != predicate(w)] == []
