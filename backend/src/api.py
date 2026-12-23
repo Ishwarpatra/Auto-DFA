@@ -104,18 +104,6 @@ from core.repair import LLMConnectionError
 from core import GrammarBuilder, VisionAgent, DescriberAgent
 
 
-# --- Custom Exception Classes ---
-
-class DFAValidationError(Exception):
-    """Raised when DFA validation fails due to invalid specification."""
-    pass
-
-
-class ServiceUnavailableError(Exception):
-    """Raised when a required service (Ollama, etc.) is unavailable."""
-    pass
-
-
 # --- Lifespan Management (Replaces Global Variable) ---
 
 @asynccontextmanager
@@ -299,12 +287,6 @@ class QueryRequest(BaseModel):
         # Strip LLM role-override tokens that could hijack the system prompt
         v = _INJECTION_TOKEN_RE.sub("", v).strip()
         return v
-
-
-class ErrorDetail(BaseModel):
-    error: str
-    error_type: str
-    hint: Optional[str] = None
 
 
 class HealthResponse(BaseModel):
