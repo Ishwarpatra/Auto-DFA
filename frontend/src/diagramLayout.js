@@ -1,0 +1,312 @@
+// Diagram geometry for Canvas.jsx. Plain JS with no DOM, so `node --test` can check it.
+//
+// States are placed in columns by their distance from the start state (rows when
+// `vertical`). Arrows are curves that bend until they miss every unrelated state,
+// each label sits on its own arrow, and `bounds` covers everything that is drawn.
+
+export const MAX_FIT_SCALE = 1.3;
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 6;
+
+const MIN_RADIUS = 30;
+const MAX_RADIUS = 46;
+const MAX_STATE_FONT = 17;
+const LINE_HEIGHT = 18;
+const LABEL_CHARS_PER_LINE = 14;
+const SAMPLE_SPACING = 5;
+const MARGIN = 16;
+const BENDS = [46, 90, 140, 200, 270, 350, 440, 540];
+const LOOP_ANGLES = { horizontal: [-90, 90, -135, -45, 135, 45, 180, 0], vertical: [0, 180, -45, 45, -135, 135, -90, 90] };
+
+export function groupEdges(transitions) {
+  const groups = new Map();
+  for (const [src, map] of Object.entries(transitions)) {
+    for (const [symbol, dest] of Object.entries(map)) {
+      const key = `${src}->${dest}`;
+      if (!groups.has(key)) groups.set(key, { src, dest, symbols: [] });
+      groups.get(key).symbols.push(symbol);
+    }
+  }
+  return [...groups.values()];
+}
+
+function placeStates({ states, start_state, transitions }, radius, vertical) {
+  // Breadth-first order also orders the states inside a column, which keeps arrows short.
+  const rank = new Map([[start_state, 0]]);
+  const order = [start_state];
+  for (let i = 0; i < order.length; i++) {
+    for (const next of Object.values(transitions[order[i]] ?? {})) {
+      if (!rank.has(next)) {
+        rank.set(next, rank.get(order[i]) + 1);
+        order.push(next);
+      }
+    }
+  }
+  const unreachable = Math.max(...rank.values()) + 1;
+  for (const s of states) {
+    if (!rank.has(s)) {
+      rank.set(s, unreachable);
+      order.push(s);
+    }
+  }
+
+  const columns = new Map();
+  for (const s of order) {
+    if (!columns.has(rank.get(s))) columns.set(rank.get(s), []);
+    columns.get(rank.get(s)).push(s);
+  }
+
+  const along = 2 * radius + (vertical ? 100 : 110);
+  const across = 2 * radius + (vertical ? 70 : 90);
+  const positions = new Map();
+  for (const [r, column] of columns) {
+    column.forEach((s, i) => {
+      const a = r * along;
+      const c = (i - (column.length - 1) / 2) * across;
+      positions.set(s, vertical ? { x: c, y: a } : { x: a, y: c });
+    });
+  }
+  return positions;
+}
+
+const towards = (from, to, distance) => {
+  const d = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+  return { x: from.x + ((to.x - from.x) / d) * distance, y: from.y + ((to.y - from.y) / d) * distance };
+};
+const polar = (centre, degrees, distance) => ({
+  x: centre.x + Math.cos((degrees * Math.PI) / 180) * distance,
+  y: centre.y + Math.sin((degrees * Math.PI) / 180) * distance,
+});
+
+// Point at parameter t of a Bezier curve with any number of control points.
+function bezier(control, t) {
+  let pts = control;
+  while (pts.length > 1) {
+    pts = pts.slice(1).map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * t, y: pts[i].y + (p.y - pts[i].y) * t }));
+  }
+  return pts[0];
+}
+
+function curve(control) {
+  let length = 0;
+  for (let i = 1; i < control.length; i++) length += Math.hypot(control[i].x - control[i - 1].x, control[i].y - control[i - 1].y);
+  const count = Math.max(16, Math.ceil(length / SAMPLE_SPACING));
+  const points = Array.from({ length: count + 1 }, (_, i) => bezier(control, i / count));
+  const f = (p) => `${+p.x.toFixed(1)} ${+p.y.toFixed(1)}`;
+  const d = `M ${f(control[0])} ${control.length === 3 ? "Q" : "C"} ${control.slice(1).map(f).join(" ")}`;
+  return { control, points, d };
+}
+
+// Buckets of curve points, so "is anything near here?" stays fast on big machines.
+function pointGrid(cell) {
+  const cells = new Map();
+  const key = (i, j) => `${i},${j}`;
+  return {
+    add(points, owner) {
+      for (const p of points) {
+        const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell));
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push({ ...p, owner });
+      }
+    },
+    near(p, distance) {
+      const i = Math.floor(p.x / cell);
+      const j = Math.floor(p.y / cell);
+      for (let a = i - 1; a <= i + 1; a++) {
+        for (let b = j - 1; b <= j + 1; b++) {
+          if (cells.get(key(a, b))?.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < distance)) return true;
+        }
+      }
+      return false;
+    },
+    inside(box, owner) {
+      let found = 0;
+      for (let i = Math.floor(box.minX / cell); i <= Math.floor(box.maxX / cell); i++) {
+        for (let j = Math.floor(box.minY / cell); j <= Math.floor(box.maxY / cell); j++) {
+          for (const q of cells.get(key(i, j)) ?? []) {
+            if (q.owner !== owner && q.x > box.minX && q.x < box.maxX && q.y > box.minY && q.y < box.maxY) found++;
+          }
+        }
+      }
+      return found;
+    },
+  };
+}
+
+const boxAround = (x, y, w, h) => ({ minX: x - w / 2, minY: y - h / 2, maxX: x + w / 2, maxY: y + h / 2 });
+const overlapArea = (a, b) =>
+  Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) *
+  Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+
+function labelLines(symbols) {
+  const lines = [""];
+  symbols.forEach((symbol, i) => {
+    const piece = i < symbols.length - 1 ? `${symbol},` : symbol;
+    const line = lines[lines.length - 1];
+    if (line && line.length + piece.length + 1 > LABEL_CHARS_PER_LINE) lines.push(piece);
+    else lines[lines.length - 1] = line ? `${line} ${piece}` : piece;
+  });
+  return lines;
+}
+
+function lowestCost(candidates, cost) {
+  let best, bestCost = Infinity;
+  for (const candidate of candidates) {
+    const c = cost(candidate);
+    if (c < bestCost) [best, bestCost] = [candidate, c];
+    if (c === 0) break;
+  }
+  return best;
+}
+
+export function layoutDiagram(dfa, { vertical = false } = {}) {
+  const longest = dfa.states.reduce((n, s) => Math.max(n, s.length), 0);
+  const radius = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, longest * 5 + 10));
+  const positions = placeStates(dfa, radius, vertical);
+  const nodes = dfa.states.map((id) => ({
+    id,
+    ...positions.get(id),
+    r: radius,
+    fontSize: Math.min(MAX_STATE_FONT, (2 * radius - 8) / (Math.max(id.length, 1) * 0.6)),
+  }));
+  const start = positions.get(dfa.start_state);
+  const grid = pointGrid(14);
+
+  // The start arrow comes first so that nothing else is drawn across it.
+  const outward = vertical ? -90 : 180;
+  const startArrow = { from: polar(start, outward, radius + 46), to: polar(start, outward, radius + 2) };
+  startArrow.text = vertical
+    ? { x: startArrow.from.x, y: startArrow.from.y - 12, w: 46, h: 16 }
+    : { x: startArrow.from.x - 27, y: startArrow.from.y, w: 46, h: 16 };
+  grid.add(curve([startArrow.from, startArrow.to]).points, startArrow);
+
+  const groups = groupEdges(dfa.transitions).filter((e) => positions.has(e.src) && positions.has(e.dest));
+  const pairs = new Set(groups.map((e) => `${e.src}->${e.dest}`));
+  const span = (e) => Math.hypot(positions.get(e.dest).x - positions.get(e.src).x, positions.get(e.dest).y - positions.get(e.src).y);
+  const loops = groups.filter((e) => e.src === e.dest);
+  const arrows = groups.filter((e) => e.src !== e.dest).sort((a, b) => span(a) - span(b));
+
+  const nodeHits = (points, edge, clearance) =>
+    nodes.reduce((hits, n) => {
+      if (n.id === edge.src || n.id === edge.dest) return hits;
+      return hits + points.filter((p) => Math.hypot(p.x - n.x, p.y - n.y) < n.r + clearance).length;
+    }, 0);
+
+  for (const edge of arrows) {
+    const a = positions.get(edge.src);
+    const b = positions.get(edge.dest);
+    const d = span(edge);
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const normal = { x: -(b.y - a.y) / d, y: (b.x - a.x) / d };
+    // Two states that point at each other bend to opposite sides (same sign, opposite direction).
+    const paired = pairs.has(`${edge.dest}->${edge.src}`);
+    const bends = paired ? BENDS : [0, ...BENDS.flatMap((bend) => [bend, -bend])];
+    const route = (bend) => {
+      const c = { x: mid.x + normal.x * bend, y: mid.y + normal.y * bend };
+      return curve([towards(a, c, radius), c, towards(b, c, radius + 2)]);
+    };
+    const best = lowestCost(bends.map((bend) => ({ bend, ...route(bend) })), ({ bend, points }) => {
+      const open = points.filter((p) => Math.hypot(p.x - a.x, p.y - a.y) > radius + 22 && Math.hypot(p.x - b.x, p.y - b.y) > radius + 22);
+      return nodeHits(points, edge, 10) * 1000 + open.filter((p) => grid.near(p, 10)).length * 8 + Math.abs(bend) * 0.1;
+    });
+    Object.assign(edge, { d: best.d, points: best.points, control: best.control });
+    grid.add(edge.points, edge);
+  }
+
+  const angles = LOOP_ANGLES[vertical ? "vertical" : "horizontal"];
+  for (const edge of loops) {
+    const p = positions.get(edge.src);
+    const loop = (angle) =>
+      curve([polar(p, angle - 22, radius), polar(p, angle - 34, radius + 68), polar(p, angle + 34, radius + 68), polar(p, angle + 22, radius + 2)]);
+    const best = lowestCost(angles.map((angle, i) => ({ i, ...loop(angle) })), ({ i, points }) => {
+      const open = points.filter((q) => Math.hypot(q.x - p.x, q.y - p.y) > radius + 8);
+      return nodeHits(points, edge, 8) * 1000 + open.filter((q) => grid.near(q, 12)).length * 20 + i;
+    });
+    Object.assign(edge, { d: best.d, points: best.points, control: best.control });
+    grid.add(edge.points, edge);
+  }
+
+  // Labels: slide along the arrow, nearest the middle first, to the clearest spot.
+  const taken = [boxAround(startArrow.text.x, startArrow.text.y, startArrow.text.w, startArrow.text.h)];
+  const nodeBoxes = nodes.map((n) => boxAround(n.x, n.y, 2 * n.r + 4, 2 * n.r + 4));
+  const slots = Array.from({ length: 41 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.02);
+  for (const edge of [...loops, ...arrows]) {
+    const lines = labelLines(edge.symbols);
+    const w = Math.max(...lines.map((l) => l.length)) * 9 + 14;
+    const h = lines.length * LINE_HEIGHT + 8;
+    const t = lowestCost(slots, (slot) => {
+      const at = bezier(edge.control, slot);
+      const box = boxAround(at.x, at.y, w, h);
+      const covered = [...taken, ...nodeBoxes].reduce((sum, other) => sum + overlapArea(box, other), 0);
+      return (covered && 1000 + covered) + grid.inside(box, edge) * 5 + Math.abs(slot - 0.5) * 10;
+    });
+    const at = bezier(edge.control, t);
+    edge.label = { x: at.x, y: at.y, w, h, lines };
+    taken.push(boxAround(at.x, at.y, w, h));
+  }
+
+  const edges = [...arrows, ...loops];
+  const boxes = [
+    ...nodes.map((n) => boxAround(n.x, n.y, 2 * n.r + 6, 2 * n.r + 6)),
+    ...edges.flatMap((e) => e.points.map((p) => boxAround(p.x, p.y, 16, 16))),
+    ...edges.map((e) => boxAround(e.label.x, e.label.y, e.label.w, e.label.h)),
+    boxAround(startArrow.from.x, startArrow.from.y, 16, 16),
+    boxAround(startArrow.text.x, startArrow.text.y, startArrow.text.w, startArrow.text.h),
+  ];
+  const bounds = boxes.reduce(
+    (all, box) => ({
+      minX: Math.min(all.minX, box.minX - MARGIN), minY: Math.min(all.minY, box.minY - MARGIN),
+      maxX: Math.max(all.maxX, box.maxX + MARGIN), maxY: Math.max(all.maxY, box.maxY + MARGIN),
+    }),
+    { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+  );
+  return { nodes, edges, startArrow, bounds };
+}
+
+// The biggest part of the canvas, in pixels, that no overlay (panel, buttons) covers.
+function freeRegion(bounds, size, obstacles) {
+  const gap = 4;
+  let regions = [{ left: 0, top: 0, right: size.width, bottom: size.height }];
+  for (const o of obstacles) {
+    regions = regions.flatMap((r) => {
+      if (o.left >= r.right || o.right <= r.left || o.top >= r.bottom || o.bottom <= r.top) return [r];
+      return [
+        { ...r, right: o.left - gap }, { ...r, left: o.right + gap },
+        { ...r, bottom: o.top - gap }, { ...r, top: o.bottom + gap },
+      ].filter((s) => s.right - s.left > 40 && s.bottom - s.top > 40);
+    });
+  }
+  if (!regions.length) regions = [{ left: 0, top: 0, right: size.width, bottom: size.height }];
+  const scored = regions.map((r) => ({
+    ...r,
+    scale: Math.min(MAX_FIT_SCALE, (r.right - r.left) / (bounds.maxX - bounds.minX), (r.bottom - r.top) / (bounds.maxY - bounds.minY)),
+    area: (r.right - r.left) * (r.bottom - r.top),
+  }));
+  return scored.sort((a, b) => b.scale - a.scale || b.area - a.area)[0];
+}
+
+// Left to right is the usual way to read a DFA; go top to bottom only when that
+// is clearly larger, as on a phone.
+export function pickLayout(across, down, size, obstacles) {
+  return freeRegion(down.bounds, size, obstacles).scale > freeRegion(across.bounds, size, obstacles).scale * 1.15 ? down : across;
+}
+
+// view = { zoom, panX, panY }: zoom 1 and no pan shows the whole diagram. Zoom is
+// about the middle of the visible area; pan is in diagram units.
+export function viewBoxFor(bounds, size, obstacles, view) {
+  const region = freeRegion(bounds, size, obstacles);
+  const scale = region.scale * view.zoom;
+  const x = (bounds.minX + bounds.maxX) / 2 + view.panX - (region.left + region.right) / 2 / scale;
+  const y = (bounds.minY + bounds.maxY) / 2 + view.panY - (region.top + region.bottom) / 2 / scale;
+  return { x, y, width: size.width / scale, height: size.height / scale };
+}
+
+// Keeps zoom in range and the middle of the view over the diagram, so it cannot be lost.
+export function clampView({ zoom, panX, panY }, bounds) {
+  const limit = (value, max) => Math.max(-max, Math.min(max, value));
+  return {
+    zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)),
+    panX: limit(panX, (bounds.maxX - bounds.minX) / 2),
+    panY: limit(panY, (bounds.maxY - bounds.minY) / 2),
+  };
+}

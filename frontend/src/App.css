@@ -219,7 +219,7 @@
   align-items: center;
   justify-content: center;
   position: relative;
-  overflow: auto;
+  overflow: hidden;
   box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
@@ -294,29 +294,15 @@
 }
 
 /* ===== DFA VISUALIZATION ===== */
-.dfa-container {
+/* The SVG fills the frame; its viewBox is computed to fit the diagram into it. */
+.dfa-svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
-}
-
-.dfa-container svg {
-  max-width: 100%;
-  max-height: 100%;
-}
-
-/* Custom Mermaid Styling */
-.dfa-container .node rect,
-.dfa-container .node circle,
-.dfa-container .node ellipse {
-  stroke-width: 2px !important;
-}
-
-.dfa-container .edgePath path {
-  stroke-width: 2px !important;
+  user-select: none;
+  /* A drag on the diagram pans it instead of scrolling the page */
+  touch-action: none;
 }
 
 /* ===== ZOOM CONTROLS ===== */
@@ -361,8 +347,9 @@
 /* ===== DFA INFO PANEL ===== */
 .dfa-info {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  /* 16px inside the frame: 24px frame margin + 2px border */
+  top: 42px;
+  right: 42px;
   background: rgba(255, 255, 255, 0.95);
   border: 1px solid var(--border-color);
   border-radius: 10px;
