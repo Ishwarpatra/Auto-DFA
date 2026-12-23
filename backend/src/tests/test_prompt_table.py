@@ -308,17 +308,13 @@ def test_clear_sentence_is_answered(architect, prompt, predicate):
 
 
 # ---------------------------------------------------------------------------
-# NEW BUG: a leading "only" is thrown away (core/prompt_parser.py, _LEAD_IN)
+# A leading "only" is never thrown away
 # ---------------------------------------------------------------------------
 
 def only(symbol):
     return lambda s: set(s) <= {symbol}
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="NEW: a leading 'only' is dropped, so 'only contains 1s' is answered as 'contains a 1' and marked valid",
-)
 @pytest.mark.parametrize("prompt,alphabet,predicate", [
     ("only contains 1s", "01", only("1")),
     ("only has 0s", "01", only("0")),
@@ -337,3 +333,59 @@ def test_only_is_not_dropped(architect, prompt, alphabet, predicate):
     except PromptError:
         return
     assert word is None, f"{prompt!r} is answered wrongly on {word!r}"
+
+
+
+# Here "only" says which strings are accepted, so the condition after it is unchanged.
+@pytest.mark.parametrize("prompt,predicate", [
+    ("only strings ending in 1", lambda s: s.endswith("1")),
+    ("accepts only strings ending in 01", lambda s: s.endswith("01")),
+    ("a DFA that only accepts strings ending in 1", lambda s: s.endswith("1")),
+    ("only accepts words that start with 0", lambda s: s.startswith("0")),
+    ("only the strings that contain 1s", lambda s: "1" in s),
+    ("accepts only those containing 00", lambda s: "00" in s),
+    ("only those that end with 0", lambda s: s.endswith("0")),
+    ("only strings with at least two 1s", lambda s: ones(s) >= 2),
+    ("only binary strings with an even number of 1s", lambda s: ones(s) % 2 == 0),
+    ("only starts with 1 and ends with 0", lambda s: s.startswith("1") and s.endswith("0")),
+    ("only ending in 00", lambda s: s.endswith("00")),
+    ("accepts only the empty string", lambda s: s == ""),
+    ("only numbers divisible by 3", lambda s: value(s) % 3 == 0),
+    ("only even numbers", lambda s: value(s) % 2 == 0),
+    ("only multiples of 3", lambda s: value(s) % 3 == 0),
+    ("only strings of length 3", lambda s: len(s) == 3),
+    ("either starts with 0 or ends with 1", lambda s: s.startswith("0") or s.endswith("1")),
+    ("both starts with 0 and ends with 1", lambda s: s.startswith("0") and s.endswith("1")),
+])
+def test_only_that_limits_which_strings_are_accepted(architect, prompt, predicate):
+    assert first_wrong_word(architect, prompt, predicate) is None
+
+
+@pytest.mark.parametrize("prompt", [
+    # "only" may mean that every symbol is the one named
+    "only contains 1s", "only has 0s", "only with 1s", "only containing zeros", "that only includes 0s",
+    "a machine which only contains the symbol 0", "accepts only containing 1s", "Design a DFA which only contains a",
+    "DFA that only has 'a'", "only contains the letter a", "only contains 00", "only accepts 1s",
+    "a DFA that only accepts 0s", "accepts only 1s", "accepts only 01", "only an even number of 0s",
+    "accepts only at least two 1s", "only length 3", "only of length 3", "accepts only strings with 0s",
+    "only strings having 1s", "only those with 1s", "only words that have a's",
+    "only strings with 1s and ending in 0", "only strings of 1s", "in binary, only contains 1s",
+    # one half of "either ... or" or "both ... and" with the other joining word
+    "either starts with 0 and ends with 1", "both starts with 0 or ends with 1",
+    "starts with 0 and either ends with 1", "starts with 0 or both ends with 1",
+    "either starts with 1", "both contains 00",
+])
+def test_an_only_that_is_not_understood_is_refused_outright(prompt):
+    with pytest.raises(PromptError) as error:
+        analyst.analyze(prompt)
+    assert 0 < len(str(error.value)) < 300
+
+
+# Other words that change the meaning are not skipped either.
+@pytest.mark.parametrize("word", ["just", "solely", "exclusively", "merely", "nothing but", "exactly", "purely",
+                                  "strictly", "simply"])
+def test_other_limiting_words_are_not_skipped(word):
+    for prompt in (f"{word} contains 1s", f"accepts {word} 1s", f"strings that {word} contain 1s",
+                   f"{word} strings ending in 1", f"strings consisting of {word} 1s"):
+        with pytest.raises(PromptError):
+            analyst.analyze(prompt)
