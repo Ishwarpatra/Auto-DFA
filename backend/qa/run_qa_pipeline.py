@@ -261,25 +261,10 @@ Examples:
                         help="Verbose output during verification")
     parser.add_argument("--max-refused", type=int, default=0,
                         help="Fail if more prompts than this are refused (default: 0)")
-    parser.add_argument("--clear-cache", action="store_true",
-                        help="Clear diskcache before running pipeline")
     args = parser.parse_args()
 
     # Determine test count
     test_count = 6000 if args.full else args.count
-
-    # CRITICAL: Clear cache if requested (use API, not manual file deletion)
-    if args.clear_cache:
-        try:
-            import diskcache as dc
-            cache_dir = BACKEND_DIR / ".cache"
-            cache_dir.mkdir(exist_ok=True)
-            cache = dc.Cache(directory=str(cache_dir))
-            cache.clear()
-            cache.close()
-            log.info("cache_cleared", directory=str(cache_dir))
-        except Exception as e:
-            log.warning("cache_clear_failed", error=str(e))
 
     # Setup output directory
     output_dir = SCRIPT_DIR / args.output_dir

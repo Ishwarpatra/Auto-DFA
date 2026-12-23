@@ -10,7 +10,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parents[1]
 FIXTURES = SRC.parents[1] / "frontend" / "e2e" / "fixtures.json"
@@ -47,17 +46,15 @@ def current():
     from core.validator import DeterministicValidator
 
     analyst = AnalystAgent(model_name="test")
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        architect = ArchitectAgent(model_name="test")
-        answers = {}
-        for prompt in PROMPTS:
-            spec = analyst.analyze(prompt)
-            dfa = architect.design(spec)
-            valid, _ = DeterministicValidator().validate(dfa, spec)
-            body = dfa.model_dump()
-            del body["reasoning"]  # free text, not drawn
-            answers[prompt] = {"valid": valid, "dfa": body}
+    architect = ArchitectAgent(model_name="test")
+    answers = {}
+    for prompt in PROMPTS:
+        spec = analyst.analyze(prompt)
+        dfa = architect.design(spec)
+        valid, _ = DeterministicValidator().validate(dfa, spec)
+        body = dfa.model_dump()
+        del body["reasoning"]  # free text, not drawn
+        answers[prompt] = {"valid": valid, "dfa": body}
     return answers
 
 

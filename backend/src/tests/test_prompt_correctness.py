@@ -23,10 +23,7 @@ analyst = AnalystAgent(model_name="test")
 
 @pytest.fixture(scope="module")
 def architect():
-    """An architect that never reads or writes the on-disk cache."""
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        yield ArchitectAgent(model_name="test")
+    return ArchitectAgent(model_name="test")
 
 
 def words(alphabet, max_length):
@@ -188,11 +185,9 @@ def test_oversized_prompts_are_refused_quickly(prompt):
     ("DIVISIBLE_BY", "200000"), ("LENGTH_MOD", "0:200000"), ("COUNT_MOD", "1:0:200000"),
     ("MIN_COUNT", "1:200000"), ("MAX_COUNT", "1:200000"), ("CONTAINS", "1" * 51),
 ])
-def test_design_refuses_oversized_specs_and_caches_nothing(architect, logic_type, target):
-    architect.cache.set.reset_mock()
+def test_design_refuses_oversized_specs(architect, logic_type, target):
     with pytest.raises(ValueError):
         architect.design(LogicSpec(logic_type=logic_type, target=target))
-    architect.cache.set.assert_not_called()
 
 
 def test_large_alphabet_products_are_refused(architect):
@@ -210,27 +205,19 @@ def test_too_many_conditions_are_refused():
 
 
 # ---------------------------------------------------------------------------
-# A15: failed builds are errors, never cached; the cache follows the code
+# A15: failed builds are errors
 # ---------------------------------------------------------------------------
 
-def test_failed_build_raises_and_is_not_cached(architect):
-    architect.cache.set.reset_mock()
+def test_failed_build_raises(architect):
     with patch.object(agents, "build_exact_length_dfa", side_effect=ValueError("cap reached")):
         with pytest.raises(ValueError, match="cap reached"):
             architect.design(LogicSpec(logic_type="EXACT_LENGTH", target="3"))
-    architect.cache.set.assert_not_called()
 
 
 def test_unexpected_builder_error_propagates(architect):
     with patch.object(agents, "build_exact_length_dfa", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError, match="boom"):
             architect.design(LogicSpec(logic_type="EXACT_LENGTH", target="3"))
-
-
-def test_cache_key_changes_with_the_code(architect):
-    before = architect._get_atomic_spec_hash("CONTAINS", "1", ("0", "1"))
-    with patch.object(agents, "CODE_VERSION", "another version"):
-        assert architect._get_atomic_spec_hash("CONTAINS", "1", ("0", "1")) != before
 
 
 # ---------------------------------------------------------------------------
@@ -256,10 +243,8 @@ def test_wrong_answer_only_on_long_strings_is_found(architect):
     assert "0" * 51 in message
 
 
-def test_spec_from_a_language_model_is_never_valid(architect, mock_ollama_response):
-    mock_ollama_response.return_value = '{"logic_type": "CONTAINS", "target": "1"}'
-    spec = analyst.analyze("something the parser does not know")
-    assert spec.unverified
+def test_unverified_spec_is_never_valid(architect):
+    spec = LogicSpec(logic_type="CONTAINS", target="1", unverified=True)
     ok, message = validator.validate(architect.design(spec), spec)
     assert not ok
     assert message.startswith("Not checked")

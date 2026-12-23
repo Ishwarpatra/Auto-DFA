@@ -146,13 +146,7 @@ async def lifespan(app: FastAPI):
     
     yield
     
-    # Shutdown: call close() first to flush diskcache WAL before nulling reference
     logger.info("Shutting down DFA Generator System...")
-    if app.state.system is not None:
-        try:
-            app.state.system.close()
-        except Exception as exc:
-            logger.warning(f"Error during system shutdown: {exc}")
     app.state.system = None
 
 

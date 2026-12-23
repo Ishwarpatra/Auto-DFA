@@ -2,13 +2,12 @@ import os
 import json
 import re
 import logging
-import hashlib
 from typing import List, Dict, Optional, Tuple, Any
-import diskcache as dc
 
 from .limits import MAX_PRODUCT_CELLS, PromptError, check_spec
 from .models import LogicSpec, DFA
-from .prompt_parser import NotUnderstood, parse_prompt
+from .product import ProductConstructionEngine
+from .prompt_parser import parse_prompt
 from .validator import DeterministicValidator
 
 logger = logging.getLogger(__name__)
@@ -20,103 +19,6 @@ BUILDABLE_TYPES = frozenset({
     "EVEN_COUNT", "ODD_COUNT", "MIN_COUNT", "MAX_COUNT", "DIVISIBLE_BY", "NOT_DIVISIBLE_BY",
     "EVEN_NUMBER", "PRODUCT_EVEN", "PRODUCT_ODD",
 })
-
-
-def _code_version() -> str:
-    """Hash of the code that builds DFAs, so cached results expire when it changes."""
-    digest = hashlib.sha256()
-    for name in ("agents.py", "models.py", "product.py"):
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as source:
-            digest.update(source.read())
-    return digest.hexdigest()[:16]
-
-
-CODE_VERSION = _code_version()
-
-
-class BaseAgent:
-    def __init__(self, model_name: str):
-        self.model_name = model_name
-
-    def call_ollama(self, system_prompt: str, user_prompt: str) -> Optional[str]:
-        """
-        Placeholder for LLM call. Returns None in environments where LLM is not set up.
-        In your deployment replace this with actual Ollama/LLM call.
-        """
-        logger.debug("[BaseAgent] call_ollama stub called.")
-        return None
-
-
-# --- Small parsing and utility helpers (used by AnalystAgent) ---
-
-
-def split_top_level(expr: str, sep: str) -> List[str]:
-    """
-    Split expr by sep at top-level while ignoring separators inside quotes or parentheses.
-    """
-    parts = []
-    buf = []
-    depth: int = 0
-    in_quote: bool = False
-    quote_char: Optional[str] = None
-    i: int = 0
-    L: int = len(expr)
-    while i < L:
-        ch: str = expr[i]
-        if ch in ('"', "'"):
-            if in_quote and ch == quote_char:
-                in_quote = False
-                quote_char = None
-            elif not in_quote:
-                in_quote = True
-                quote_char = ch
-            buf.append(ch)
-            i += 1
-            continue
-        if not in_quote:
-            if ch == '(':
-                depth += 1
-            elif ch == ')':
-                depth = max(0, depth - 1)
-            # check sep
-            if depth == 0 and expr[i:i + len(sep)].lower() == sep:
-                parts.append(''.join(buf).strip())
-                buf = []
-                i += len(sep)
-                continue
-        buf.append(ch)
-        i += 1
-    if buf:
-        parts.append(''.join(buf).strip())
-    return [p for p in parts if p]
-
-
-def unify_alphabets_for_spec(spec: LogicSpec) -> List[str]:
-    """
-    Recursively unify alphabets from children and set spec.alphabet.
-    Returns unified alphabet list.
-    """
-    if not getattr(spec, "children", None):
-        if getattr(spec, "alphabet", None):
-            return spec.alphabet
-        return ['0', '1']
-    merged = []
-    for child in spec.children:
-        child_alpha = unify_alphabets_for_spec(child)
-        for s in child_alpha:
-            if s not in merged:
-                merged.append(s)
-    # basic policy: if merged is length 1 and single-letter, assume pair (single, paired)
-    if len(merged) == 1:
-        single = merged[0]
-        pair = 'b' if single.isalpha() else '1'
-        merged = [single, pair]
-    # attach to spec
-    spec.alphabet = merged
-    # add a reasoning note if union ambiguous
-    if hasattr(spec, "reasoning"):
-        spec.reasoning = (spec.reasoning or "") + f" [Alphabet unified to {merged}]"
-    return merged
 
 
 def flatten_children(spec: LogicSpec) -> List[LogicSpec]:
@@ -261,13 +163,12 @@ def build_starts_with_dfa(alphabet: List[str], pattern: str) -> Dict[str, Any]:
     }
 
 
-def build_substring_dfa(alphabet: List[str], pattern: str, match_at_end_only: bool = False, sink_on_full: bool = False) -> Dict[str, Any]:
+def build_substring_dfa(alphabet: List[str], pattern: str, match_at_end_only: bool = False) -> Dict[str, Any]:
     """
     Build a DFA that matches strings containing the given pattern.
     
     - match_at_end_only=True: for ENDS_WITH (only accept if pattern is at end)
-    - sink_on_full=True: for NOT_CONTAINS (trap on match, for later inversion)
-    - Default (both False): for CONTAINS (accept and stay accepted once pattern found)
+    - Default: for CONTAINS (accept and stay accepted once pattern found)
     """
     m = len(pattern)
     
@@ -289,20 +190,13 @@ def build_substring_dfa(alphabet: List[str], pattern: str, match_at_end_only: bo
             return j + 1
         return j
 
-    # Determine states needed
-    if sink_on_full:
-        # For NOT_CONTAINS: q0..q{m-1} (matching), q{m} (matched=sink=reject)
-        total_states = m + 1
-    else:
-        # q0..q{m} where q{m} is accept
-        total_states = m + 1
-    
-    states = [f"q{i}" for i in range(total_states)]
+    # q0..q{m}: how much of the pattern has been matched
+    states = [f"q{i}" for i in range(m + 1)]
     transitions: Dict[str, Dict[str, str]] = {s: {} for s in states}
     accept_state = f"q{m}"
     
     # Build transitions
-    for j in range(total_states):
+    for j in range(m + 1):
         name = f"q{j}"
         for sym in alphabet:
             if j == m:
@@ -313,7 +207,7 @@ def build_substring_dfa(alphabet: List[str], pattern: str, match_at_end_only: bo
                     ns = next_len(j, sym)
                     transitions[name][sym] = f"q{ns}"
                 else:
-                    # For CONTAINS / NOT_CONTAINS with sink_on_full:
+                    # For CONTAINS:
                     # Once matched, stay in this state (trap)
                     transitions[name][sym] = name
             else:
@@ -321,29 +215,13 @@ def build_substring_dfa(alphabet: List[str], pattern: str, match_at_end_only: bo
                 transitions[name][sym] = f"q{ns}"
     
     # Determine accept states
-    if match_at_end_only:
-        # ENDS_WITH: only accept when we've matched the pattern AND are at end
-        accept_states = [accept_state]
-    elif sink_on_full:
-        # NOT_CONTAINS: accept all EXCEPT match state (caller will invert)
-        # Actually for not_contains, we accept states where pattern NOT matched
-        accept_states = [f"q{i}" for i in range(m)]  # q0..q{m-1}
-    else:
-        # CONTAINS: accept once pattern is found (q{m} and stay there)
-        accept_states = [accept_state]
-    
     return {
         "states": states,
         "alphabet": alphabet,
         "start_state": "q0",
-        "accept_states": accept_states,
+        "accept_states": [accept_state],
         "transitions": transitions
     }
-
-
-def build_not_contains_dfa(alphabet: List[str], pattern: str) -> Dict[str, Any]:
-    # build substring dfa with match sink; accept all non-sink states
-    return build_substring_dfa(alphabet, pattern, sink_on_full=True)
 
 
 def build_no_consecutive_dfa(alphabet: List[str], target: str) -> Dict[str, Any]:
@@ -550,12 +428,12 @@ def build_product_even_dfa(alphabet: List[str]) -> Dict[str, Any]:
     return {"states": states, "alphabet": alphabet, "start_state": "q0", "accept_states": ['q1'], "transitions": transitions}
 
 
-# --- AnalystAgent: tries local fast composite parse before falling back to LLM ---
+# --- AnalystAgent: the strict parser, and nothing else ---
 
 
-class AnalystAgent(BaseAgent):
+class AnalystAgent:
     def __init__(self, model_name: str):
-        super().__init__(model_name)
+        self.model_name = model_name
 
     def analyze(self, user_prompt: str) -> LogicSpec:
         """
@@ -566,68 +444,17 @@ class AnalystAgent(BaseAgent):
         Never guesses.
         """
         logger.info("[Analyst] Analyzing request: %r", user_prompt)
-        try:
-            return parse_prompt(user_prompt)
-        except NotUnderstood:
-            # A language model may offer a reading, if one is configured. It is
-            # marked unverified, so it is never reported as valid.
-            system_prompt = "You are a Logic Specialist. Output a JSON LogicSpec object with fields: logic_type, target, children (list)."
-            resp = self.call_ollama(system_prompt, user_prompt)
-            if resp:
-                try:
-                    cleaned = resp.replace("```json", "").replace("```", "").strip()
-                    data = json.loads(cleaned)
-                    # Normalize keys if needed
-                    if "type" in data and "logic_type" not in data:
-                        data["logic_type"] = data.pop("type")
-                    if "constraints" in data and "children" not in data:
-                        data["children"] = data.pop("constraints")
-                    spec = LogicSpec(**data)
-                    unify_alphabets_for_spec(spec)
-                    spec.unverified = True
-                    return spec
-                except Exception as e:
-                    logger.warning(f"[Analyst] LLM parse failed: {e}")
-            raise
+        return parse_prompt(user_prompt)
 
 
 # --- ArchitectAgent: builds DFAs, supports N-ary combine with size checks ---
 
 
-class ArchitectAgent(BaseAgent):
+class ArchitectAgent:
     def __init__(self, model_name: str, max_product_states: int = 2000):
-        super().__init__(model_name)
+        self.model_name = model_name
         self.max_product_states = max_product_states
-        # Initialize persistent cache with concurrency-safe settings
-        import os
-        # Use absolute path for persistent cache to support multiprocessing worker spawns
-        cache_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '.cache'))
-        os.makedirs(cache_dir, exist_ok=True)
-        # Configure diskcache with WAL mode for safe concurrent reads and writes:
-        # timeout=60: Wait up to 60 seconds for lock acquisition
-        # sqlite_journal_mode="wal": Enable Write-Ahead Logging
-        # sqlite_synchronous=1 (NORMAL): Balance safety and performance
-        self.cache = dc.Cache(
-            directory=cache_dir,
-            timeout=60,
-            sqlite_journal_mode="wal",
-            sqlite_synchronous=1,
-        )
-        # Track cache telemetry counters
-        self.cache_hits = 0
-        self.cache_misses = 0
-
-        # product_engine and repair_engine are expected to be available in your repo
-        # If you have ProductConstructionEngine import it; here we assume product_engine has combine/invert
-        try:
-            from .product import ProductConstructionEngine
-            self.product_engine = ProductConstructionEngine()
-        except Exception:
-            # Define a minimal placeholder that raises if used
-            class _PE:
-                def combine(self, a, b, op): raise NotImplementedError("Product engine not available")
-                def invert(self, a): raise NotImplementedError("Product engine not available")
-            self.product_engine = _PE()
+        self.product_engine = ProductConstructionEngine()
 
     def _propagate_alphabet_down(self, spec: LogicSpec, alphabet: List[str]) -> None:
         """
@@ -639,78 +466,6 @@ class ArchitectAgent(BaseAgent):
         if hasattr(spec, 'children') and spec.children:
             for child in spec.children:
                 self._propagate_alphabet_down(child, alphabet)
-
-    def _get_atomic_spec_hash(self, logic_type: str, target: str, alphabet_tuple: tuple) -> str:
-        """
-        Generate a hash for atomic operation parameters.
-        """
-        params_tuple = (CODE_VERSION, logic_type, target, alphabet_tuple)
-        return hashlib.sha256(str(params_tuple).encode()).hexdigest()
-
-    def _get_cached_atomic_dfa(self, logic_type: str, target: str, alphabet_tuple: tuple) -> Optional[tuple]:
-        """
-        Retrieve cached atomic DFA from persistent cache.
-        Tracks hit/miss statistics for telemetry.
-        Uses JSON serialization for reliable disk storage.
-        """
-        import json
-        cache_key = self._get_atomic_spec_hash(logic_type, target, alphabet_tuple)
-        try:
-            raw_data = self.cache.get(cache_key)
-            if raw_data is None:
-                self.cache_misses += 1
-                logger.info(f"[Cache] Miss: logic_type={logic_type}, target={target[:30]}, hits={self.cache_hits}, misses={self.cache_misses}")
-                return None
-
-            # Deserialize JSON string back to tuple
-            dfa_dict = json.loads(raw_data)
-            result = tuple(dfa_dict.items())
-
-            # Track cache hit for telemetry
-            self.cache_hits += 1
-            logger.info(f"[Cache] Hit: logic_type={logic_type}, target={target[:30]}, hits={self.cache_hits}, misses={self.cache_misses}")
-            return result
-        except Exception as e:
-            logger.warning(f"[Cache] Get failed: logic_type={logic_type}, error={e}")
-            self.cache_misses += 1
-            return None
-
-    def _set_cached_atomic_dfa(self, logic_type: str, target: str, alphabet_tuple: tuple, dfa_tuple: tuple) -> None:
-        """
-        Store atomic DFA in persistent cache.
-        Uses JSON serialization for reliable disk storage.
-        Raises RuntimeError on cache write failure to expose serialization issues.
-        """
-        cache_key = self._get_atomic_spec_hash(logic_type, target, alphabet_tuple)
-        try:
-            dfa_dict = dict(dfa_tuple)
-            json_data = json.dumps(dfa_dict)
-            result = self.cache.set(cache_key, json_data, expire=3600 * 24 * 30)
-            logger.info(f"[Cache] Write success: logic_type={logic_type}, target={target[:30]}, result={result}")
-        except Exception as e:
-            raise RuntimeError(f"CACHE WRITE FAILED for {logic_type}({target[:30]}): {e}")
-
-    def get_cache_stats(self) -> Dict[str, Any]:
-        """
-        Get cache statistics for monitoring and debugging.
-        Returns hit/miss counts and total cached entries.
-        """
-        try:
-            # diskcache doesn't have direct hit/miss tracking like lru_cache
-            # but we can get total entries and size
-            total_entries = len(self.cache)
-            total_size = self.cache.volume()
-            return {
-                "total_entries": total_entries,
-                "total_size_bytes": total_size,
-                "cache_directory": self.cache.directory,
-            }
-        except Exception as e:
-            return {
-                "error": str(e),
-                "total_entries": 0,
-                "total_size_bytes": 0,
-            }
 
     def _construct(self, logic_type: str, target: str, alphabet: List[str]) -> Dict[str, Any]:
         """Run the builder for one condition. Raises ValueError if it cannot be built."""
@@ -764,17 +519,9 @@ class ArchitectAgent(BaseAgent):
 
         raise ValueError(f"Unsupported condition: {logic_type}")
 
-    def _build_atomic_dfa(self, logic_type: str, target: str, alphabet: List[str]) -> tuple:
-        """
-        Build an atomic DFA as a tuple of items, the form that is cached.
-        A failed build raises, so that nothing wrong is ever cached.
-        """
-        return tuple(self._construct(logic_type, target, alphabet).items())
-
     def design(self, spec: LogicSpec) -> DFA:
         """
         Design a DFA from a LogicSpec. Handles composite (AND/OR/NOT) and atomic specs.
-        Uses persistent diskcache to avoid recomputing the same atomic DFA multiple times.
 
         For composite operations, the unified alphabet is propagated down
         to all children before building them to maintain consistent symbol spaces.
@@ -821,33 +568,10 @@ class ArchitectAgent(BaseAgent):
         alphabet_tuple = tuple(sorted(spec.alphabet)) or ('0', '1')
         target = spec.target or ""
 
-        if spec.logic_type in BUILDABLE_TYPES:
-            logger.info(f"[Architect] Design atomic: logic_type={spec.logic_type}, target={target[:30]}")
-            cached_result = self._get_cached_atomic_dfa(spec.logic_type, target, alphabet_tuple)
-            if cached_result is not None:
-                return DFA(**dict(cached_result))
-            try:
-                result_tuple = self._build_atomic_dfa(spec.logic_type, target, list(alphabet_tuple))
-                self._set_cached_atomic_dfa(spec.logic_type, target, alphabet_tuple, result_tuple)
-                return DFA(**dict(result_tuple))
-            except ValueError:
-                raise
-            except Exception as e:
-                logger.warning(f"[Architect] Cache write or build failed, building directly: {e}")
-            return DFA(**self._construct(spec.logic_type, target, list(alphabet_tuple)))
-
-        # No builder for this type: ask the LLM. The validator will not call it valid.
-        system_prompt = ("You are a DFA architect. Return a JSON object describing a DFA with keys: "
-                         "states, start_state, accept_states, transitions. Do NOT include commentary.")
-        resp = self.call_ollama(system_prompt, f"Design DFA for: {spec.logic_type} {target}")
-        if resp:
-            try:
-                cleaned = resp.replace("```json", "").replace("```", "").strip()
-                return DFA(**json.loads(cleaned))
-            except Exception as e:
-                logger.warning(f"[Architect] LLM DFA parse failed: {e}")
-
-        raise ValueError(f"Unsupported condition: {spec.logic_type}")
+        if spec.logic_type not in BUILDABLE_TYPES:
+            raise ValueError(f"Unsupported condition: {spec.logic_type}")
+        logger.info(f"[Architect] Design atomic: logic_type={spec.logic_type}, target={target[:30]}")
+        return DFA(**self._construct(spec.logic_type, target, list(alphabet_tuple)))
 
 
 class VisionAgent:

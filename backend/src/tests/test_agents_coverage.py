@@ -116,57 +116,37 @@ class TestArchitectAgentCoverage:
     def test_build_tree_llm_fallback(self, architect):
         spec_unknown = LogicSpec(logic_type="CUSTOM_COMPLEX", target="xyz", alphabet=["0", "1"])
 
-        # Test successful LLM fallback
-        mock_resp = json.dumps({
-            "states": ["q0", "q1"],
-            "alphabet": ["0", "1"],
-            "transitions": {"q0": {"0": "q0", "1": "q1"}, "q1": {"0": "q0", "1": "q1"}},
-            "start_state": "q0",
-            "accept_states": ["q1"]
-        })
-        with patch.object(architect, "call_ollama", return_value=f"```json\n{mock_resp}\n```"):
-            dfa = architect.design(spec_unknown)
-            assert dfa.start_state == "q0"
-            assert "q1" in dfa.accept_states
-
-        # Unparseable garbage is an error. A made-up reject-everything DFA
-        # would be a wrong answer presented as an answer.
-        with patch.object(architect, "call_ollama", return_value="Not valid json"):
-            with pytest.raises(ValueError, match="Unsupported"):
-                architect.design(spec_unknown)
+        # A made-up reject-everything DFA would be a wrong answer presented as an answer.
+        with pytest.raises(ValueError, match="Unsupported"):
+            architect.design(spec_unknown)
 
     def test_non_cached_atomic_builders_fallback(self, architect):
-        # Force cache miss and _build_atomic_dfa failure to trigger direct non-cached atomic branches (lines 936-1018)
-        with patch.object(architect, "_get_cached_atomic_dfa", return_value=None), \
-             patch.object(architect, "_build_atomic_dfa", side_effect=RuntimeError("force fallback")):
+        types_and_targets = [
+            ("STARTS_WITH", "01"),
+            ("CONTAINS", "01"),
+            ("ENDS_WITH", "10"),
+            ("NOT_CONTAINS", "00"),
+            ("NO_CONSECUTIVE", "1"),
+            ("EXACT_LENGTH", "3"),
+            ("MIN_LENGTH", "2"),
+            ("MAX_LENGTH", "4"),
+            ("LENGTH_MOD", "1:3"),
+            ("COUNT_MOD", "1:1:3"),
+            ("DIVISIBLE_BY", "3"),
+            ("PRODUCT_EVEN", ""),
+            ("EVEN_COUNT", "1"),
+            ("ODD_COUNT", "1"),
+            ("NOT_STARTS_WITH", "0"),
+            ("NOT_ENDS_WITH", "1"),
+            ("MIN_COUNT", "1:2"),
+            ("MAX_COUNT", "1:2"),
+        ]
 
-            types_and_targets = [
-                ("STARTS_WITH", "01"),
-                ("CONTAINS", "01"),
-                ("ENDS_WITH", "10"),
-                ("NOT_CONTAINS", "00"),
-                ("NO_CONSECUTIVE", "1"),
-                ("EXACT_LENGTH", "3"),
-                ("MIN_LENGTH", "2"),
-                ("MAX_LENGTH", "4"),
-                ("LENGTH_MOD", "1:3"),
-                ("COUNT_MOD", "1:1:3"),
-                ("DIVISIBLE_BY", "3"),
-                ("PRODUCT_EVEN", ""),
-                ("EVEN_COUNT", "1"),
-                ("ODD_COUNT", "1"),
-                ("NOT_STARTS_WITH", "0"),
-                ("NOT_ENDS_WITH", "1"),
-                ("MIN_COUNT", "1:2"),
-                ("MAX_COUNT", "1:2"),
-            ]
-
-            for lt, target in types_and_targets:
-                spec = LogicSpec(logic_type=lt, target=target, alphabet=["0", "1"])
-                dfa = architect.design(spec)
-                assert isinstance(dfa, DFA)
-                assert dfa.states
-
+        for lt, target in types_and_targets:
+            spec = LogicSpec(logic_type=lt, target=target, alphabet=["0", "1"])
+            dfa = architect.design(spec)
+            assert isinstance(dfa, DFA)
+            assert dfa.states
 
 
 class TestVisionAgentCoverage:

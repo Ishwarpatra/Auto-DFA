@@ -9,7 +9,6 @@ machine in this file plus those of its reference.
 test_prompt_correctness.py and test_clause_matrix.py hold the earlier cases; the
 wordings here are ones they do not use.
 """
-from unittest.mock import patch
 
 import pytest
 
@@ -23,10 +22,7 @@ MAX_LENGTH = 9
 
 @pytest.fixture(scope="module")
 def architect():
-    """An architect that never reads or writes the on-disk cache."""
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        yield ArchitectAgent(model_name="test")
+    return ArchitectAgent(model_name="test")
 
 
 def first_wrong_word(architect, prompt, predicate, alphabet="01"):

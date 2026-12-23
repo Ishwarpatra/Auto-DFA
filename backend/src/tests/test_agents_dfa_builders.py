@@ -6,7 +6,7 @@ import pytest
 from unittest.mock import patch, Mock
 
 from core.agents import (
-    build_starts_with_dfa, build_substring_dfa, build_not_contains_dfa,
+    build_starts_with_dfa, build_substring_dfa,
     build_no_consecutive_dfa, build_exact_length_dfa, build_min_length_dfa,
     build_max_length_dfa, build_length_mod_k_dfa, build_count_mod_k_dfa,
     build_divisible_by_dfa, build_product_even_dfa, build_min_count_dfa,
@@ -49,11 +49,6 @@ class TestDFABuilderFunctions:
         # Accept state should be when pattern is fully matched
         assert "q2" in dfa["accept_states"] or any("q" in s for s in dfa["accept_states"])
 
-    def test_build_not_contains_dfa(self):
-        """Test build_not_contains_dfa."""
-        dfa = build_not_contains_dfa(["0", "1"], "11")
-        
-        assert len(dfa["states"]) >= 3
         # Should accept strings without "11"
 
     def test_build_no_consecutive_dfa(self):
@@ -168,132 +163,132 @@ class TestDFABuilderFunctions:
 # ============== ArchitectAgent Atomic Builder Tests ==============
 
 class TestArchitectAgentAtomicBuilders:
-    """Tests for ArchitectAgent._build_atomic_dfa method."""
+    """Tests for ArchitectAgent._construct method."""
 
     def test_build_atomic_starts_with(self):
-        """Test _build_atomic_dfa for STARTS_WITH."""
+        """Test _construct for STARTS_WITH."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("STARTS_WITH", "ab", ["a", "b"])
+        result = agent._construct("STARTS_WITH", "ab", ["a", "b"])
         
         assert result is not None
         result_dict = dict(result)
         assert "states" in result_dict
 
     def test_build_atomic_contains(self):
-        """Test _build_atomic_dfa for CONTAINS."""
+        """Test _construct for CONTAINS."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("CONTAINS", "01", ["0", "1"])
+        result = agent._construct("CONTAINS", "01", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_ends_with(self):
-        """Test _build_atomic_dfa for ENDS_WITH."""
+        """Test _construct for ENDS_WITH."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("ENDS_WITH", "10", ["0", "1"])
+        result = agent._construct("ENDS_WITH", "10", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_no_consecutive(self):
-        """Test _build_atomic_dfa for NO_CONSECUTIVE."""
+        """Test _construct for NO_CONSECUTIVE."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("NO_CONSECUTIVE", "1", ["0", "1"])
+        result = agent._construct("NO_CONSECUTIVE", "1", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_exact_length(self):
-        """Test _build_atomic_dfa for EXACT_LENGTH."""
+        """Test _construct for EXACT_LENGTH."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("EXACT_LENGTH", "5", ["0", "1"])
+        result = agent._construct("EXACT_LENGTH", "5", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_min_length(self):
-        """Test _build_atomic_dfa for MIN_LENGTH."""
+        """Test _construct for MIN_LENGTH."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("MIN_LENGTH", "3", ["0", "1"])
+        result = agent._construct("MIN_LENGTH", "3", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_max_length(self):
-        """Test _build_atomic_dfa for MAX_LENGTH."""
+        """Test _construct for MAX_LENGTH."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("MAX_LENGTH", "5", ["0", "1"])
+        result = agent._construct("MAX_LENGTH", "5", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_length_mod(self):
-        """Test _build_atomic_dfa for LENGTH_MOD."""
+        """Test _construct for LENGTH_MOD."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("LENGTH_MOD", "0:3", ["0", "1"])
+        result = agent._construct("LENGTH_MOD", "0:3", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_count_mod(self):
-        """Test _build_atomic_dfa for COUNT_MOD."""
+        """Test _construct for COUNT_MOD."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("COUNT_MOD", "1:0:2", ["0", "1"])
+        result = agent._construct("COUNT_MOD", "1:0:2", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_divisible_by(self):
-        """Test _build_atomic_dfa for DIVISIBLE_BY."""
+        """Test _construct for DIVISIBLE_BY."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("DIVISIBLE_BY", "4", ["0", "1"])
+        result = agent._construct("DIVISIBLE_BY", "4", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_product_even(self):
-        """Test _build_atomic_dfa for PRODUCT_EVEN."""
+        """Test _construct for PRODUCT_EVEN."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("PRODUCT_EVEN", None, ["0", "1"])
+        result = agent._construct("PRODUCT_EVEN", None, ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_even_count(self):
-        """Test _build_atomic_dfa for EVEN_COUNT."""
+        """Test _construct for EVEN_COUNT."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("EVEN_COUNT", "1", ["0", "1"])
+        result = agent._construct("EVEN_COUNT", "1", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_odd_count(self):
-        """Test _build_atomic_dfa for ODD_COUNT."""
+        """Test _construct for ODD_COUNT."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("ODD_COUNT", "1", ["0", "1"])
+        result = agent._construct("ODD_COUNT", "1", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_min_count(self):
-        """Test _build_atomic_dfa for MIN_COUNT."""
+        """Test _construct for MIN_COUNT."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("MIN_COUNT", "1:3", ["0", "1"])
+        result = agent._construct("MIN_COUNT", "1:3", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_max_count(self):
-        """Test _build_atomic_dfa for MAX_COUNT."""
+        """Test _construct for MAX_COUNT."""
         agent = ArchitectAgent(model_name="test")
         
-        result = agent._build_atomic_dfa("MAX_COUNT", "1:2", ["0", "1"])
+        result = agent._construct("MAX_COUNT", "1:2", ["0", "1"])
         
         assert result is not None
 
     def test_build_atomic_not_starts_with(self):
-        """Test _build_atomic_dfa for NOT_STARTS_WITH."""
+        """Test _construct for NOT_STARTS_WITH."""
         agent = ArchitectAgent(model_name="test")
         
         # Mock the product engine invert
@@ -305,12 +300,12 @@ class TestArchitectAgentAtomicBuilders:
         )
         agent.product_engine = mock_engine
         
-        result = agent._build_atomic_dfa("NOT_STARTS_WITH", "a", ["a", "b"])
+        result = agent._construct("NOT_STARTS_WITH", "a", ["a", "b"])
         
         assert result is not None
 
     def test_build_atomic_not_ends_with(self):
-        """Test _build_atomic_dfa for NOT_ENDS_WITH."""
+        """Test _construct for NOT_ENDS_WITH."""
         agent = ArchitectAgent(model_name="test")
         
         mock_engine = Mock()
@@ -321,12 +316,12 @@ class TestArchitectAgentAtomicBuilders:
         )
         agent.product_engine = mock_engine
         
-        result = agent._build_atomic_dfa("NOT_ENDS_WITH", "a", ["a", "b"])
+        result = agent._construct("NOT_ENDS_WITH", "a", ["a", "b"])
         
         assert result is not None
 
     def test_build_atomic_not_contains(self):
-        """Test _build_atomic_dfa for NOT_CONTAINS."""
+        """Test _construct for NOT_CONTAINS."""
         agent = ArchitectAgent(model_name="test")
         
         mock_engine = Mock()
@@ -337,24 +332,24 @@ class TestArchitectAgentAtomicBuilders:
         )
         agent.product_engine = mock_engine
         
-        result = agent._build_atomic_dfa("NOT_CONTAINS", "a", ["a", "b"])
+        result = agent._construct("NOT_CONTAINS", "a", ["a", "b"])
         
         assert result is not None
 
     def test_build_atomic_unsupported_type(self):
-        """Test _build_atomic_dfa for unsupported type raises ValueError."""
+        """Test _construct for unsupported type raises ValueError."""
         agent = ArchitectAgent(model_name="test")
         
         with pytest.raises(ValueError):
-            agent._build_atomic_dfa("UNKNOWN_TYPE", "test", ["0", "1"])
+            agent._construct("UNKNOWN_TYPE", "test", ["0", "1"])
 
     def test_build_atomic_failure_raises(self):
-        """A failed build raises: a reject-all DFA would be wrong, and would be cached."""
+        """A failed build raises: a reject-all DFA would be wrong."""
         agent = ArchitectAgent(model_name="test")
         
         # DIVISIBLE_BY with invalid target should trigger exception handling
         with pytest.raises(ValueError):
-            agent._build_atomic_dfa("DIVISIBLE_BY", "invalid", ["0", "1"])
+            agent._construct("DIVISIBLE_BY", "invalid", ["0", "1"])
 
 
 # ============== ArchitectAgent Design Method Tests ==============
@@ -362,8 +357,8 @@ class TestArchitectAgentAtomicBuilders:
 class TestArchitectAgentDesign:
     """Tests for ArchitectAgent.design method."""
 
-    def test_design_atomic_with_cache_miss(self):
-        """Test design for atomic spec with cache miss."""
+    def test_design_atomic(self):
+        """Test design for atomic spec."""
         agent = ArchitectAgent(model_name="test")
         
         spec = LogicSpec(logic_type="CONTAINS", target="1", alphabet=["0", "1"])
@@ -371,23 +366,6 @@ class TestArchitectAgentDesign:
         
         assert isinstance(dfa, DFA)
         assert len(dfa.states) > 0
-
-    def test_design_atomic_with_cache_hit(self):
-        """Test design for atomic spec with cache hit."""
-        agent = ArchitectAgent(model_name="test")
-        
-        spec = LogicSpec(logic_type="STARTS_WITH", target="0", alphabet=["0", "1"])
-        
-        # First call (cache miss)
-        dfa1 = agent.design(spec)
-        hits1 = agent.cache_hits
-        
-        # Second call (cache hit)
-        dfa2 = agent.design(spec)
-        hits2 = agent.cache_hits
-        
-        # Cache hits should increase
-        assert hits2 > hits1
 
     def test_design_not_operation(self):
         """Test design for NOT operation."""
@@ -458,47 +436,3 @@ class TestArchitectAgentDesign:
         
         # Child should have inherited alphabet
         assert child.alphabet == ["a", "b"]
-
-
-# ============== ArchitectAgent Cache Tests ==============
-
-class TestArchitectAgentCache:
-    """Tests for ArchitectAgent cache functionality."""
-
-    def test_get_cache_stats(self):
-        """Test get_cache_stats returns statistics."""
-        agent = ArchitectAgent(model_name="test")
-        
-        stats = agent.get_cache_stats()
-        
-        assert "total_entries" in stats
-        assert "total_size_bytes" in stats
-        assert "cache_directory" in stats
-
-    def test_get_cached_atomic_dfa_miss(self):
-        """Test _get_cached_atomic_dfa on cache miss."""
-        agent = ArchitectAgent(model_name="test")
-        
-        result = agent._get_cached_atomic_dfa("STARTS_WITH", "xyz123", ("0", "1"))
-        
-        # Should return None on miss
-        assert result is None
-
-    def test_set_cached_atomic_dfa(self):
-        """Test _set_cached_atomic_dfa stores value."""
-        agent = ArchitectAgent(model_name="test")
-        
-        dfa_tuple = (
-            ("states", ("q0", "q1")),
-            ("alphabet", ("0", "1")),
-            ("transitions", (("q0", {"0": "q0", "1": "q1"}), ("q1", {"0": "q0", "1": "q1"}))),
-            ("start_state", "q0"),
-            ("accept_states", ("q1",))
-        )
-        
-        # Should not raise
-        agent._set_cached_atomic_dfa("TEST", "test", ("0", "1"), dfa_tuple)
-        
-        # Verify it's cached
-        result = agent._get_cached_atomic_dfa("TEST", "test", ("0", "1"))
-        assert result is not None

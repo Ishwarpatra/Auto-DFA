@@ -31,9 +31,8 @@ def fresh_rate_limits():
 
 
 @pytest.fixture(autouse=True)
-def no_key_and_no_disk_cache():
-    with patch("api.API_KEY", None), patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
+def no_key():
+    with patch("api.API_KEY", None):
         yield
 
 
@@ -238,15 +237,6 @@ def test_a_system_that_cannot_start_answers_503(caplog):
     assert response.status_code == 503
     assert response.json()["detail"]["error_type"] == "ServiceUnavailable"
     assert "Failed to initialize system" in caplog.text
-
-
-def test_a_failing_shutdown_is_only_logged(caplog):
-    system = MagicMock()
-    system.close.side_effect = OSError("disk gone")
-    with client_with(system), TestClient(api.app):
-        pass
-    assert "Error during system shutdown: disk gone" in caplog.text
-    assert api.app.state.system is None
 
 
 def pydantic_error():

@@ -27,10 +27,7 @@ analyst = AnalystAgent(model_name="test")
 
 @pytest.fixture(scope="module")
 def architect():
-    """An architect that never reads or writes the on-disk cache."""
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        yield ArchitectAgent(model_name="test")
+    return ArchitectAgent(model_name="test")
 
 
 def words(alphabet, max_length):

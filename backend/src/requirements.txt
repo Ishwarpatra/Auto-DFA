@@ -11,9 +11,6 @@ python-multipart==0.0.37
 # Rate limiting
 slowapi==0.1.10
 
-# Caching
-diskcache==5.6.4
-
 # YAML parsing (normalizer)
 pyyaml==6.0.5
 

@@ -127,23 +127,6 @@ class TestOptimizerCoverage:
     def optimizer(self):
         return DFAOptimizer(verbose=True)
 
-    def test_is_dead_state(self, optimizer):
-        dfa = DFA(
-            states=["q0", "q1", "q_dead"],
-            alphabet=["0", "1"],
-            transitions={
-                "q0": {"0": "q0", "1": "q1"},
-                "q1": {"0": "q_dead", "1": "q1"},
-                "q_dead": {"0": "q_dead", "1": "q_dead"},
-            },
-            start_state="q0",
-            accept_states=["q1"]
-        )
-        assert optimizer.is_dead_state("q_dead", dfa) is True
-        assert optimizer.is_dead_state("q1", dfa) is False
-        assert optimizer.is_dead_state("q0", dfa) is False
-        assert optimizer.is_dead_state("missing_state", dfa) is True
-
     def test_cleanup_empty_dfa(self, optimizer):
         dfa = DFA(
             states=["q0"],
@@ -261,4 +244,3 @@ class TestProductAndRepairCoverage:
         with patch.object(engine, "_call_ollama", return_value=valid_json):
             repaired_no_val = engine.repair_with_llm(spec, "Some error", validator_instance=None)
             assert repaired_no_val is not None
-

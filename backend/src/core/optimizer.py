@@ -122,28 +122,6 @@ class DFAOptimizer:
         
         return useful
     
-    def is_dead_state(self, state: str, dfa: DFA) -> bool:
-        """
-        Check if a state is a dead/trap state.
-        A dead state is one where:
-        1. It is not an accept state
-        2. All transitions loop back to itself
-        
-        Returns:
-            True if the state is a dead state
-        """
-        if state in dfa.accept_states:
-            return False
-        
-        if state not in dfa.transitions:
-            return True
-        
-        for symbol, dest in dfa.transitions[state].items():
-            if dest != state:
-                return False
-        
-        return True
-    
     def cleanup(self, dfa: DFA, keep_completeness: bool = True) -> DFA:
         """
         Remove all unreachable and non-productive states from the DFA.
@@ -233,26 +211,6 @@ class DFAOptimizer:
             accept_states=cleaned_accept,
             reasoning=(dfa.reasoning or "") + f" [Optimized: -{removed_count} states]" if removed_count > 0 else (dfa.reasoning or "")
         )
-    
-    def get_optimization_report(self, original: DFA, optimized: DFA) -> Dict:
-        """
-        Generate a detailed report of the optimization performed.
-        
-        Returns:
-            Dictionary containing optimization statistics
-        """
-        removed_states = set(original.states) - set(optimized.states)
-        
-        return {
-            "original_state_count": len(original.states),
-            "optimized_state_count": len(optimized.states),
-            "states_removed": len(removed_states),
-            "removed_state_names": sorted(list(removed_states)),
-            "reduction_percentage": round(
-                (1 - len(optimized.states) / len(original.states)) * 100, 2
-            ) if original.states else 0,
-            "is_optimized": len(removed_states) > 0
-        }
 
 
 def cleanup_dfa(dfa: DFA, verbose: bool = True) -> DFA:
