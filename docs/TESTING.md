@@ -30,13 +30,11 @@ cd backend/src
 python -m pytest tests/ -v
 ```
 
-**Result:** `421 passed in ~7.0s`
-
 ### 2. Run with Coverage Report
 
 ```bash
 cd backend/src
-python -m pytest tests/ --cov=core --cov-report=term-missing
+python -m pytest tests/ --cov=core --cov=main --cov=api --cov=web --cov-report=term-missing
 ```
 
 ### 3. Run Specific Test Modules

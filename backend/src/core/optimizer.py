@@ -1,14 +1,13 @@
 """
 DFA Optimizer Module
 ====================
-Professional-grade DFA optimization utilities for cleaning up and minimizing 
-Deterministic Finite Automata.
+Trims useless states from a Deterministic Finite Automaton. It does not
+minimize: ProductConstructionEngine.minimize (product.py) does that.
 
 This module provides:
 - Unreachable state removal (states not reachable from start)
 - Non-productive state removal (states that can't reach accept states)
 - Dead state cleanup (useless trap states)
-- DFA minimization using partition refinement
 
 Author: Auto-DFA System
 """
