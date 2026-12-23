@@ -3,6 +3,7 @@ import { useState } from "react";
 import Canvas from "./components/Canvas";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { isSubmitShortcut } from "./shortcuts";
+import { errorMessage } from "./apiError";
 import "./App.css";
 
 // API URL from environment variable with fallback to localhost for development
@@ -17,48 +18,6 @@ const EXAMPLE_PROMPTS = [
   "even number of 1s",
   "divisible by 3",
 ];
-
-/**
- * Parse error response and return appropriate user-friendly message
- */
-const parseErrorResponse = (errorData, statusCode) => {
-  const detail = errorData?.detail;
-
-  if (typeof detail === "object" && detail !== null) {
-    const errorType = detail.error_type || "Unknown";
-    const errorMsg = detail.error || "An error occurred";
-    const hint = detail.hint || "";
-
-    // Format based on error type
-    switch (errorType) {
-      case "ServiceUnavailable":
-        return `Service unavailable: ${errorMsg}${hint ? ` (${hint})` : ""}`;
-      case "ValidationError":
-        return `Invalid request: ${errorMsg}${hint ? `. Hint: ${hint}` : ""}`;
-      case "ConnectionError":
-        return `Connection failed: ${errorMsg}`;
-      default:
-        return `${errorMsg}${hint ? ` - ${hint}` : ""}`;
-    }
-  }
-
-  // Handle string detail or fallback
-  if (typeof detail === "string") {
-    return detail;
-  }
-
-  // Default messages based on status code
-  switch (statusCode) {
-    case 503:
-      return "Service unavailable. Is the Ollama AI service running?";
-    case 400:
-      return "Invalid request. Check your prompt format.";
-    case 500:
-      return "Internal server error. Please try again later.";
-    default:
-      return "Backend connection failed";
-  }
-};
 
 export default function App() {
   const [prompt, setPrompt] = useState("");
@@ -81,7 +40,7 @@ export default function App() {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(parseErrorResponse(errorData, response.status));
+        throw new Error(errorMessage(errorData, response.status, response.headers.get("Retry-After")));
       }
 
       const data = await response.json();
