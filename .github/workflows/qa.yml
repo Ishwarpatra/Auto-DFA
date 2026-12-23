@@ -55,7 +55,12 @@ jobs:
 
       - name: Run unit tests with coverage
         working-directory: backend/src
-        run: python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov-fail-under=80 --cov-report=term-missing
+        run: python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov=api --cov-fail-under=80 --cov-report=term-missing
+
+      # The total above could hide a poorly tested api.py, so it has its own floor.
+      - name: Check coverage of the API
+        working-directory: backend/src
+        run: python -m coverage report --include=api.py --fail-under=80 --show-missing
 
   # ==========================================================================
   # Lint and type checks
@@ -132,6 +137,20 @@ jobs:
             echo "The production bundle points at the wrong API address."
             exit 1
           fi
+
+      # Uses the Chrome that is already on the runner; no browser is downloaded.
+      - name: Browser tests (nothing in a diagram is cut off)
+        working-directory: frontend
+        run: npm run test:browser
+
+      - name: Keep screenshots of what was cut off
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-test-screenshots
+          path: frontend/e2e/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # ==========================================================================
   # Dependency and secret scans. Nothing here uploads the repository:

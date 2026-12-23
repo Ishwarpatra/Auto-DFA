@@ -51,3 +51,6 @@ backend/scripts/debug/
 
 # Local secrets (see .env.example)
 .env
+
+# Screenshots from failing browser tests
+frontend/e2e/artifacts/
