@@ -138,6 +138,15 @@ npm run dev
 
 The frontend will be available at `http://localhost:5173`.
 
+### Docker
+
+```bash
+cp .env.example .env   # then set API_KEY in .env
+docker compose up -d --build --wait
+```
+
+`API_KEY` is required: compose will not start without it, and the API refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`) that do not send it as `X-API-Key`. The web page does not send a key yet, so **in the Docker setup the page loads but cannot generate**; call the API with the header instead. How the page should log in is still undecided. The setup in steps 1 and 2 above runs without a key.
+
 ---
 
 ## API Reference

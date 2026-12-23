@@ -11,6 +11,12 @@ services:
       # Loopback only: other machines reach the API through nginx on port 5173.
       - "127.0.0.1:8000:8000"
     environment:
+      # Required: a blank key makes the API refuse every request. Set it in the
+      # shell or in .env (see .env.example).
+      - API_KEY=${API_KEY:?set API_KEY}
+      # Passed through only when set; image upload needs one of them.
+      - GEMINI_API_KEY
+      - OPENROUTER_API_KEY
       # LLM Model configuration
       - AUTO_DFA_MODEL=qwen2.5-coder:1.5b
       # Point to host's Ollama (host.docker.internal resolves to host machine)

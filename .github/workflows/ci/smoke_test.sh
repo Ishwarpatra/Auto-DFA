@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for a running stack. From the repository root:
 #   docker compose up -d --build --wait && bash .github/workflows/ci/smoke_test.sh
+# API_KEY must be set for compose (see .env.example).
 set -u
 
 WEB=http://localhost:5173
@@ -26,11 +27,18 @@ REPO=${REPO:-$OLDPWD}
 
 status() { curl -s -o body -w '%{http_code}' --max-time 30 "$@"; }
 
+# The key the running API was given, whether compose took it from the shell or from .env.
+auth="X-API-Key: $(in_backend printenv API_KEY | tr -d '\r')"
+
 check "web page is served" test "$(status $WEB/)" = 200
 check "nginx proxies /health" test "$(status $WEB/health)" = 200
 check "API answers directly" test "$(status $API/health)" = 200
 
-code=$(status -H 'Content-Type: application/json' -d '{"prompt":"ends with \u002701\u0027"}' $WEB/generate)
+body_json='{"prompt":"ends with \u002701\u0027"}'
+code=$(status -H 'Content-Type: application/json' -d "$body_json" $WEB/generate)
+check "POST /generate without an API key is refused (got $code)" test "$code" = 401
+
+code=$(status -H "$auth" -H 'Content-Type: application/json' -d "$body_json" $WEB/generate)
 check "POST /generate through nginx returns 200 (got $code)" test "$code" = 200
 check "POST /generate returns a valid DFA" grep -q '"valid":true' body
 # Proves the pattern config is in the image: without it the prompt cannot be parsed.
@@ -42,11 +50,12 @@ check "vision provider libraries are installed" in_backend python -c 'import goo
 
 # Uploads: nginx must pass anything the API accepts, and the API's own limit must be the one that applies.
 { printf '\x89PNG\r\n\x1a\n'; head -c 2000000 /dev/zero; } >medium.png
-code=$(status -F 'file=@medium.png;type=image/png' $WEB/api/reverse-engineer)
-# 422: the API received it and found no vision provider configured.
-check "2 MB upload reaches the API (got $code)" test "$code" = 422
+# A type the API rejects, so that no vision provider is ever called, even when a key is set.
+code=$(status -H "$auth" -F 'file=@medium.png;type=application/octet-stream' $WEB/api/reverse-engineer)
+check "2 MB upload passes nginx (got $code)" test "$code" = 400
+check "the 2 MB upload was answered by the API" grep -q 'InvalidFileType' body
 head -c 11000000 /dev/zero >large.png
-code=$(status -F 'file=@large.png;type=image/png' $WEB/api/reverse-engineer)
+code=$(status -H "$auth" -F 'file=@large.png;type=image/png' $WEB/api/reverse-engineer)
 check "11 MB upload is refused (got $code)" test "$code" = 413
 check "11 MB upload is refused by the API, not by nginx" grep -q '"detail"' body
 
