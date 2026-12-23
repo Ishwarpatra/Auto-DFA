@@ -122,7 +122,8 @@ def run_test_generation(output_file: Path, count: int = 100) -> Tuple[bool, str]
     return run_command(cmd, cwd=SCRIPT_DIR)
 
 
-def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = False) -> Tuple[bool, str]:
+def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = False,
+                           max_refused: int = 0) -> Tuple[bool, str]:
     """
     Run batch verification as a subprocess.
 
@@ -141,6 +142,7 @@ def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = 
         "--input", str(input_file),
         "--output", str(output_file),
         "--parallel",  # CRITICAL: Enable parallel execution
+        "--max-refused", str(max_refused),
     ]
 
     if verbose:
@@ -257,6 +259,8 @@ Examples:
                         help="Specific input test file (with --skip-gen)")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="Verbose output during verification")
+    parser.add_argument("--max-refused", type=int, default=0,
+                        help="Fail if more prompts than this are refused (default: 0)")
     parser.add_argument("--clear-cache", action="store_true",
                         help="Clear diskcache before running pipeline")
     args = parser.parse_args()
@@ -333,7 +337,8 @@ Examples:
     # Step 2: Run Batch Verification
     log.info("step_2_batch_verification", status="started")
 
-    success, output = run_batch_verification(tests_file, results_file, verbose=args.verbose)
+    success, output = run_batch_verification(tests_file, results_file, verbose=args.verbose,
+                                             max_refused=args.max_refused)
 
     # Step 3: Parse and report results
     log.info("step_3_analyzing_results", status="started")
@@ -364,6 +369,16 @@ Examples:
     # CRITICAL: Fail if 0 tests were executed (prevents false-positive success)
     if stats["total"] - stats["refused"] == 0:
         log.error("pipeline_failed", reason="0 tests were executed")
+        return 1
+
+    if stats["refused"] > args.max_refused:
+        log.error("pipeline_failed", reason="too_many_refusals", refused=stats["refused"],
+                  max_refused=args.max_refused)
+        return 1
+
+    # The verifier's own verdict counts too: it may have stopped part way.
+    if not success and total_failures == 0:
+        log.error("pipeline_failed", reason="batch_verification_failed", error=output)
         return 1
 
     if total_failures > 0:

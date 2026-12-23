@@ -227,7 +227,8 @@ def test_batch_verify_reports_refusals_apart_from_failures(tmp_path):
     tests.write_text("prompt,category,expected_type,difficulty,must_accept,must_reject,is_contradiction\n"
                      "palindromes,A,CONTAINS,easy,,,false\n"
                      "contains '11',B,CONTAINS,easy,11,0,false\n", encoding="utf-8")
-    run = run_qa("batch_verify.py", "--input", str(tests), "--output", str(results))
+    # a refusal now fails the run unless the caller allows for it
+    run = run_qa("batch_verify.py", "--input", str(tests), "--output", str(results), "--max-refused", "1")
     assert run.returncode == 0, run.stderr[-2000:]
     with open(results, encoding="utf-8") as f:
         assert [row["status"] for row in csv.DictReader(f)] == ["REFUSED", "PASS"]

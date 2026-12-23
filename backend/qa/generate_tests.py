@@ -399,6 +399,11 @@ def generate_composite_tests(count: int) -> List[Dict[str, Any]]:
         part2_phrase, op2, pat2 = get_random_atomic_for_composite(char_set, is_number_base, prefer_safe)
         alpha1 = alpha2 = char_set
 
+        # "and" between two beginnings, two endings or two lengths is refused as
+        # ambiguous, so it is not supported wording
+        if logic == "and" and op1 == op2 and op1 != "CONTAINS":
+            continue
+
         prompt = f"{header}{part1_phrase} {logic} {part2_phrase}"
         is_contradiction = detect_contradiction(prompt)
 
@@ -409,12 +414,10 @@ def generate_composite_tests(count: int) -> List[Dict[str, Any]]:
             is_contradiction=is_contradiction,
         )
 
-        if is_contradiction:
-            category = "Composite_Contradiction"
-        else:
-            category = f"Composite_{logic.upper()}"
+        category = f"Composite_{logic.upper()}"
 
-        if not must_accept and not must_reject and not is_contradiction:
+        # an "and" that nothing satisfies is refused too
+        if is_contradiction or (logic == "and" and not must_accept) or (not must_accept and not must_reject):
             _log.debug("test_skipped_phantom", prompt=prompt[:50])
             continue
 
@@ -427,7 +430,7 @@ def generate_composite_tests(count: int) -> List[Dict[str, Any]]:
             "difficulty": "hard",
             "must_accept": ";".join(must_accept),
             "must_reject": ";".join(must_reject),
-            "is_contradiction": "true" if is_contradiction else "false",
+            "is_contradiction": "false",
         })
     
     _log.info("composite_tests_generated", count=len(tests))

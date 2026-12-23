@@ -6,7 +6,7 @@ import hashlib
 from typing import List, Dict, Optional, Tuple, Any
 import diskcache as dc
 
-from .limits import MAX_PRODUCT_CELLS, check_spec
+from .limits import MAX_PRODUCT_CELLS, PromptError, check_spec
 from .models import LogicSpec, DFA
 from .prompt_parser import NotUnderstood, parse_prompt
 from .validator import DeterministicValidator
@@ -802,9 +802,9 @@ class ArchitectAgent(BaseAgent):
             # Estimate growth
             estimated = _product_estimate(flat)
             if estimated > self.max_product_states:
-                raise ValueError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
+                raise PromptError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
             if estimated * len(full_alphabet) > MAX_PRODUCT_CELLS:
-                raise ValueError(f"Product size estimate too large: {estimated} states over "
+                raise PromptError(f"Product size estimate too large: {estimated} states over "
                                  f"{len(full_alphabet)} symbols. Use fewer conditions or smaller numbers.")
 
             # Build DFAs for children, combining small first (optimization)
@@ -813,7 +813,7 @@ class ArchitectAgent(BaseAgent):
             for nxt in child_dfas[1:]:
                 current = self.product_engine.combine(current, nxt, spec.logic_type)
                 if len(current.states) > self.max_product_states:
-                    raise ValueError(f"Product is too large: {len(current.states)} states "
+                    raise PromptError(f"Product is too large: {len(current.states)} states "
                                      f"(threshold={self.max_product_states})")
 
             return current

@@ -31,7 +31,6 @@ from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 
 import structlog
-from pydantic import ValidationError
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -42,6 +41,7 @@ SRC_DIR = BACKEND_DIR / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 # Import core modules
+from core.limits import PromptError
 from core.models import DFA
 from core.oracle import get_oracle_strings
 from core.schemas import TestCase
@@ -210,6 +210,7 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
         "oracle_validated": False,
         "oracle_accept_failures": "",
         "oracle_reject_failures": "",
+        "oracle_strings_checked": 0,
         "cache_key": cache_key,
         "cache_hit": False,
     }
@@ -232,13 +233,16 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
             dfa = system.architect.design(spec)
             result["states"] = len(dfa.states)
             _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
-        except ValidationError:
-            raise  # a malformed model is a bug, not a refusal
-        except ValueError as refusal:
+        except PromptError as refusal:
             # The system declined to answer: not the same as a wrong answer.
             result["status"] = Status.REFUSED
             result["error"] = str(refusal)
             result["error_type"] = ErrorType.PERMANENT
+        except Exception as exc:
+            # Any other failure, a plain ValueError included, is a bug.
+            result["status"] = Status.ERROR
+            result["error"] = f"{type(exc).__name__}: {exc}"
+            result["error_type"] = classify_error(exc)
         else:
             # White-box validation
             is_valid, error_msg = system.validator.validate(dfa, spec)
@@ -248,8 +252,9 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
             # Black-box oracle verification using core.oracle module
             oracle = _oracle_verify(dfa, case, _log)
             result["oracle_validated"] = oracle["oracle_pass"]
-            result["oracle_accept_failures"] = ";".join(oracle["accept_failures"][:3])
-            result["oracle_reject_failures"] = ";".join(oracle["reject_failures"][:3])
+            result["oracle_strings_checked"] = oracle["checked"]
+            result["oracle_accept_failures"] = ";".join(s or "(empty)" for s in oracle["accept_failures"][:3])
+            result["oracle_reject_failures"] = ";".join(s or "(empty)" for s in oracle["reject_failures"][:3])
             result["oracle_source"] = oracle.get("oracle_source", "test_case")
 
             if is_valid and oracle["oracle_pass"]:
@@ -278,14 +283,20 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Oracle verification using core.oracle module
 # ---------------------------------------------------------------------------
+PATTERN_TYPES = ("STARTS_WITH", "NOT_STARTS_WITH", "ENDS_WITH", "NOT_ENDS_WITH", "CONTAINS", "NOT_CONTAINS",
+                 "NO_CONSECUTIVE")
+
+
 def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
     """
     Black-box oracle verification using core.oracle module.
     Dynamically generates oracle strings if not provided in test case.
     """
-    out = {"oracle_pass": True, "accept_failures": [], "reject_failures": [], "oracle_source": "test_case"}
+    out = {"oracle_pass": True, "accept_failures": [], "reject_failures": [], "oracle_source": "test_case",
+           "checked": 0}
 
-    if case.get("is_contradiction"):
+    # TestCase.to_dict() writes this as the string "true" or "false"
+    if str(case.get("is_contradiction")).strip().lower() == "true":
         return out
 
     must_accept = case.get("must_accept", "")
@@ -296,9 +307,10 @@ def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
         out["oracle_source"] = "dynamic_generation"
         try:
             pattern = extract_quoted_pattern(case["prompt"])
-            if pattern:
+            expected_type = case.get("expected_type", "")
+            # check_condition() calls every string a rejection for a type it does not know
+            if pattern and expected_type in PATTERN_TYPES:
                 alphabet = list(dfa.alphabet) if dfa.alphabet else ["0", "1"]
-                expected_type = case.get("expected_type", "CONTAINS")
                 accept_list, reject_list = get_oracle_strings(expected_type, pattern, alphabet)
                 must_accept = ";".join(accept_list)
                 must_reject = ";".join(reject_list)
@@ -306,27 +318,17 @@ def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
         except Exception as e:
             _log.warning("oracle_generation_failed", prompt=case["prompt"][:50], error=str(e))
 
-    # Validate accept strings
-    for test_string in (must_accept or "").split(";"):
-        s = test_string.strip()
-        if not s and s != "":
-            continue
-        if any(c not in dfa.alphabet for c in s):
-            continue
-        if not dfa.accepts(s):
-            out["oracle_pass"] = False
-            out["accept_failures"].append(s)
-
-    # Validate reject strings
-    for test_string in (must_reject or "").split(";"):
-        s = test_string.strip()
-        if not s and s != "":
-            continue
-        if any(c not in dfa.alphabet for c in s):
-            continue
-        if dfa.accepts(s):
-            out["oracle_pass"] = False
-            out["reject_failures"].append(s)
+    # An empty field lists no strings. Inside a list, an empty entry is the empty string.
+    for field, expected, failures in ((must_accept, True, out["accept_failures"]),
+                                      (must_reject, False, out["reject_failures"])):
+        for test_string in (field.split(";") if field else []):
+            s = test_string.strip()
+            out["checked"] += 1
+            # a string with a symbol outside the alphabet is one the DFA does not accept
+            accepted = all(c in dfa.alphabet for c in s) and dfa.accepts(s)
+            if accepted != expected:
+                out["oracle_pass"] = False
+                failures.append(s)
 
     return out
 
@@ -454,6 +456,8 @@ class BatchVerifier:
             "batch_summary",
             total=total, passed=passed, failed_internal=failed, failed_oracle=oracle_failed,
             errors=errors, timeouts=timeouts, refused=refused,
+            oracle_strings_checked=sum(r.get("oracle_strings_checked", 0) for r in self.results),
+            cases_compared_with_no_string=sum(1 for r in self.results if not r.get("oracle_strings_checked")),
             pass_rate=round(passed / answered * 100, 2) if answered else 0,
             avg_time_ms=round(avg_ms, 2),
             cache_hits=total_cache_hits, cache_misses=total_cache_misses,
@@ -508,7 +512,8 @@ class BatchVerifier:
             return
         fieldnames = ["prompt", "category", "expected_type", "actual_type", "difficulty",
                       "status", "states", "time_ms", "internal_validated", "oracle_validated",
-                      "oracle_accept_failures", "oracle_reject_failures", "cache_key", "cache_hit", "error"]
+                      "oracle_accept_failures", "oracle_reject_failures", "oracle_strings_checked", "cache_key",
+                      "cache_hit", "error"]
         with open(filepath, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
             writer.writeheader()
@@ -568,6 +573,8 @@ def main() -> int:
     parser.add_argument("--failure-bank", type=str, default=None, help="Path to failure bank file")
     parser.add_argument("--timeout", type=int, default=30, help="Per-test timeout in seconds")
     parser.add_argument("--model-version", type=str, default="v1", help="Model version for cache invalidation")
+    parser.add_argument("--max-refused", type=int, default=0,
+                        help="Fail the run if more prompts than this are refused (default: 0)")
     parser.add_argument("--no-color", action="store_true",
                         help="Accepted for CI and the pre-commit hooks; the output is never coloured")
     args = parser.parse_args()
@@ -603,9 +610,13 @@ def main() -> int:
 
     failed_count = sum(1 for r in verifier.results if r["status"] in (Status.FAIL, Status.ORACLE_FAIL, Status.ERROR, Status.TIMEOUT))
     # CRITICAL: Fail if no tests were executed (prevents false-positive success).
-    # A run in which everything was refused has verified nothing.
-    answered = sum(1 for r in verifier.results if r["status"] != Status.REFUSED)
-    return 1 if failed_count > 0 or answered == 0 else 0
+    # A run in which everything was refused has verified nothing, and the
+    # generated tests use only supported wording, so a refusal is a regression.
+    refused = sum(1 for r in verifier.results if r["status"] == Status.REFUSED)
+    if refused > args.max_refused:
+        log.error("too_many_refusals", refused=refused, max_refused=args.max_refused)
+    answered = len(verifier.results) - refused
+    return 1 if failed_count > 0 or answered == 0 or refused > args.max_refused else 0
 
 
 if __name__ == "__main__":
