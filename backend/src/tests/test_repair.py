@@ -492,9 +492,8 @@ class TestTryInversionFix:
         
         result = engine.try_inversion_fix(dfa, spec, validator)
         
-        # Inversion returns a DFA (may or may not be valid)
-        # The key is that it returns something with inverted accept states
-        assert result is not None
-        assert isinstance(result, DFA)
-        # Accept states should be inverted (was ["q0"], now should be [])
-        assert result.accept_states == []
+        # Neither the DFA nor its inverse is "starts with a" (its alphabet is
+        # not even {a, b}), so there is no fix. The old sampling validator
+        # accepted the empty-language DFA here because it skipped every test
+        # string outside the DFA's alphabet.
+        assert result is None

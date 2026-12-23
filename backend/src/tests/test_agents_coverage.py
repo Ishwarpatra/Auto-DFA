@@ -129,11 +129,11 @@ class TestArchitectAgentCoverage:
             assert dfa.start_state == "q0"
             assert "q1" in dfa.accept_states
 
-        # Test LLM returning unparseable garbage fallback to rejecting DFA
+        # Unparseable garbage is an error. A made-up reject-everything DFA
+        # would be a wrong answer presented as an answer.
         with patch.object(architect, "call_ollama", return_value="Not valid json"):
-            dfa_fail = architect.design(spec_unknown)
-            assert dfa_fail.accept_states == []
-            assert dfa_fail.states == ["q0"]
+            with pytest.raises(ValueError, match="Unsupported"):
+                architect.design(spec_unknown)
 
     def test_non_cached_atomic_builders_fallback(self, architect):
         # Force cache miss and _build_atomic_dfa failure to trigger direct non-cached atomic branches (lines 936-1018)

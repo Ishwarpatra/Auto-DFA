@@ -110,27 +110,22 @@ class TestAnalystAgentLLMParsing:
         assert spec.logic_type == "ENDS_WITH"
         assert spec.target == "test"
 
-    def test_analyze_llm_parse_failure_falls_back_to_default(self, mock_ollama_response):
-        """Test that LLM parse failure falls back to default LogicSpec."""
+    def test_analyze_llm_parse_failure_is_an_error(self, mock_ollama_response):
+        """An unreadable LLM reply must not turn into a guessed spec."""
         # Return invalid JSON that can't be parsed
         mock_ollama_response.return_value = "not valid json at all"
         
         agent = AnalystAgent(model_name="test")
-        spec = agent.analyze("pattern that will fail LLM parse")
-        
-        # Should fall back to default CONTAINS '1'
-        assert spec.logic_type == "CONTAINS"
-        assert spec.target == "1"
+        with pytest.raises(ValueError, match="could not understand"):
+            agent.analyze("pattern that will fail LLM parse")
 
-    def test_analyze_llm_returns_none_falls_back_to_default(self, mock_ollama_response):
-        """Test that None LLM response falls back to default."""
+    def test_analyze_llm_returns_none_is_an_error(self, mock_ollama_response):
+        """Without an LLM, a prompt that is not understood is refused."""
         mock_ollama_response.return_value = None
         
         agent = AnalystAgent(model_name="test")
-        spec = agent.analyze("pattern with no LLM response")
-        
-        assert spec.logic_type == "CONTAINS"
-        assert spec.target == "1"
+        with pytest.raises(ValueError, match="could not understand"):
+            agent.analyze("pattern with no LLM response")
 
     def test_analyze_local_composite_parse_and(self):
         """Test local composite parsing for AND operations."""
@@ -287,15 +282,12 @@ class TestArchitectAgentLLM:
         dfa = agent.design(spec)
         assert isinstance(dfa, DFA)
 
-    def test_design_returns_rejecting_dfa_on_llm_failure(self, mock_ollama_response):
-        """Test that design returns rejecting DFA when LLM fails."""
+    def test_design_raises_on_llm_failure(self, mock_ollama_response):
+        """A type with no builder and no LLM is an error, not an empty-language DFA."""
         mock_ollama_response.return_value = None
         
         agent = ArchitectAgent(model_name="test")
         spec = LogicSpec(logic_type="UNKNOWN_TYPE", target="test")
         
-        dfa = agent.design(spec)
-        assert isinstance(dfa, DFA)
-        assert len(dfa.states) >= 1
-        # Should be a rejecting DFA (no accept states)
-        assert len(dfa.accept_states) == 0
+        with pytest.raises(ValueError, match="Unsupported"):
+            agent.design(spec)

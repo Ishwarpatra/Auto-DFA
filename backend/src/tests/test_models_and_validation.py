@@ -227,7 +227,8 @@ class TestLogicSpecFromPrompt:
 
     def test_target_alphabet_derivation(self):
         spec_single_letter = LogicSpec.from_prompt("starts with 'b'")
-        assert spec_single_letter.alphabet == ["b", "b"]
+        # An alphabet cannot list the same symbol twice; this used to be ["b", "b"].
+        assert spec_single_letter.alphabet == ["b", "a"]
 
         spec_multi_letters = LogicSpec.from_prompt("contains 'abc'")
         assert spec_multi_letters.alphabet == ["a", "b", "c"]
