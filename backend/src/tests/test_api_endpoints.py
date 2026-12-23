@@ -114,8 +114,6 @@ def test_a_prompt_that_is_not_text_is_refused(client):
     assert "string" in response.json()["detail"][0]["msg"].lower()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="NEW: 'only contains 1s' is answered as 'contains a 1' and reported valid")
 def test_generate_does_not_call_a_dropped_only_valid(client):
     response = client.post("/generate", json={"prompt": "only contains 1s"})
     if response.status_code == 400:

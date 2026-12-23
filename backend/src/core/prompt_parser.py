@@ -226,12 +226,34 @@ _LEAD_IN = (
     r"(?:(?:a |an |the )?(?:minimal |deterministic |complete )?"
     r"(?:dfa|deterministic finite automaton|finite automaton|finite state machine|automaton|state machine|machine)\b,? ?)?"
     r"(?:(?:that|which|to|for)\b ?)?"
+    r"(?P<only_first>only (?=(?:accepts?|recogni[sz]es?|matches) ))?"
     r"(?:(?:accepts?|accepting|recogni[sz]es?|recogni[sz]ing|matches|matching)\b ?)?"
-    r"(?:only )?"
+    r"(?P<only>only )?"
     r"(?:(?:the )?(?:language|set) )?"
     r"(?:(?:consisting )?of (?=(?:(?:all|the|every|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
     r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?|multiples of)\b))?"
 )
+
+# "only" may be read past in one case: it limits which strings are accepted, so the
+# condition that follows is unchanged. "only contains 1s" is about the symbols.
+_ONLY_LIMITS_THE_SET = (
+    r"(?:(?:the|those|all|any|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
+    r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?|multiples of)(?![\w-])"
+    r"|those (?:that|which|with|starting|beginning|ending|containing)\b"
+    r"|(?:starts?|starting|begins?|beginning|ends?|ending|terminates?|terminating) "
+    r"(?:(?:and|or) (?:starts?|starting|begins?|beginning|ends?|ending) )?(?:with|in)\b"
+)
+# "only strings with 0s" may mean strings made of nothing but 0s
+_WITH_A_BARE_PLURAL = r"\b(?:with|has|have|having) (?:zeroe?s|ones|(?:[0-9a-z]|\u00a7\d+\u00a7)'?s)(?=$| and\b| or\b)"
+_AMBIGUOUS_ONLY = ("\"only\" here may mean that every symbol is the one named. For that, say what must not appear, "
+                   "for example \"does not contain 0\". To limit which strings are accepted, say "
+                   "\"only strings that ...\".")
+
+
+def _check_only(body: str) -> None:
+    if not re.match(_ONLY_LIMITS_THE_SET, body, re.I) or re.search(_WITH_A_BARE_PLURAL, body, re.I):
+        _fail(_AMBIGUOUS_ONLY)
+
 
 _VERB_WITH = r"(?:starts?|starting|begins?|beginning|initiates?|initiating|ends?|ending|terminates?|terminating) (?:with|in)\b"
 
@@ -666,7 +688,6 @@ def _check_not_regular(body: str) -> None:
 
 
 def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
-    body = _sub(r"^(?:either|both) ", "", body)
     parts = re.split(r" (and|or) ", body, flags=re.IGNORECASE)
     operators = {p.lower() for p in parts[1::2]}
     if len(operators) > 1:
@@ -679,6 +700,10 @@ def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
     parser = _Clause(quoted)
     after_but = [t.lower().startswith("but ") for t in texts]
     texts = [t[4:] if but else t for t, but in zip(texts, after_but)]
+    # these are skipped below, so the joining word has to agree with them
+    for word, needed in (("either", "OR"), ("both", "AND")):
+        if (operator != needed or len(texts) == 1) and any(t.lower().startswith(f"{word} ") for t in texts):
+            _fail(f"\"{word}\" goes with \"{needed.lower()}\". Please use one of the two readings.")
     texts = [re.sub(r"^(?:either|both|also) ", "", t, flags=re.I) for t in texts]
     atoms = [parser.parse(t) for t in texts]
     if any(re.match(_WITHOUT_NOUN, t, re.I) for t in texts[1:]):
@@ -1081,9 +1106,14 @@ def parse_prompt(prompt: str) -> LogicSpec:
     text, quoted = _hide_quotes(text)
     text, declared = _take_alphabets(text, quoted)
     body = _unify_phrasing(text)
-    body = body[_prefix_of(_LEAD_IN, body).end():].strip(" ,:")
+    lead = _prefix_of(_LEAD_IN, body)
+    body = body[lead.end():].strip(" ,:")
     if not body:
         raise NotUnderstood(f"The request does not state a condition. {_EXAMPLES}")
+    if re.match(r"only\b", body, re.I):
+        _fail(_AMBIGUOUS_ONLY)
+    if lead["only_first"] or lead["only"]:
+        _check_only(body)
 
     _check_not_regular(body)
     if re.search(r",", body):
