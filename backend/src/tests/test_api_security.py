@@ -2,10 +2,13 @@
 API security tests: authentication, request limits, rate limiting and time limits.
 """
 
+import asyncio
 import importlib.util
 import os
-from unittest.mock import MagicMock, patch
+import threading
+from unittest.mock import DEFAULT, MagicMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -321,3 +324,125 @@ class TestTrustedProxyConfiguration:
     def test_a_typo_stops_startup(self):
         with pytest.raises(ValueError):
             _import_api_with({"TRUSTED_PROXY_IPS": "frontend"})
+
+
+# ---------------------------------------------------------------------------
+# B02: slow work runs off the event loop, with a time limit and a bounded backlog
+# ---------------------------------------------------------------------------
+
+PROMPT_PATHS = ["/generate", "/export/json", "/export/dot"]
+WORK_PATHS = PROMPT_PATHS + ["/oracle/verify", "/reverse-engineer"]
+
+
+def _request_for(path):
+    if path == "/oracle/verify":
+        return {"json": _oracle()}
+    if path == "/reverse-engineer":
+        return {"files": {"file": ("d.png", b"png", "image/png")}}
+    return {"json": {"prompt": "ends with 1"}}
+
+
+@pytest.fixture
+def stalled(system):
+    """Make the slow part of every work endpoint block until `release` is set."""
+    release = threading.Event()
+
+    def stall(*args, **kwargs):
+        release.wait(2)
+        return DEFAULT
+
+    def stall_oracle(*args, **kwargs):
+        release.wait(2)
+        return True
+
+    system.analyst.analyze.side_effect = stall
+    with patch("api.VisionAgent") as vision, \
+            patch("core.oracle.check_condition", side_effect=stall_oracle):
+        def stall_vision(*args):
+            release.wait(2)
+            raise ValueError("unreadable")
+
+        vision.return_value.process_image.side_effect = stall_vision
+        yield release
+        release.set()
+
+
+class TestSlowWorkDoesNotStallTheServer:
+    @pytest.mark.parametrize("path", WORK_PATHS)
+    def test_health_is_answered_while_work_is_running(self, system, stalled, path):
+        app.state.system = system
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+                work = asyncio.create_task(c.post(path, **_request_for(path)))
+                await asyncio.sleep(0.1)
+                health = await c.get("/health")
+                still_working = not work.done()
+                stalled.set()
+                await work
+                return health.status_code, still_working
+
+        assert asyncio.run(scenario()) == (200, True)
+
+
+class TestTimeLimit:
+    @pytest.mark.parametrize("path", WORK_PATHS)
+    def test_slow_work_is_answered_with_504(self, client, stalled, path):
+        pool = "api.vision_pool" if path == "/reverse-engineer" else "api.compute_pool"
+        with patch(pool, api.WorkPool(workers=1, max_pending=1, timeout=0.1)):
+            response = client.post(path, **_request_for(path))
+        assert response.status_code == 504
+        assert response.json()["detail"]["error_type"] == "Timeout"
+
+    def test_abandoned_work_still_counts_until_it_finishes(self, client, system, stalled):
+        pool = api.WorkPool(workers=1, max_pending=1, timeout=0.1)
+        with patch("api.compute_pool", pool):
+            assert client.post("/generate", json={"prompt": "a"}).status_code == 504
+            busy = client.post("/generate", json={"prompt": "a"})
+            assert busy.status_code == 503
+            assert busy.json()["detail"]["error_type"] == "ServerBusy"
+            assert busy.headers["retry-after"]
+            assert system.analyst.analyze.call_count == 1
+
+            stalled.set()
+            assert pool._slots.acquire(timeout=2), "slot was not freed"
+            pool._slots.release()
+            assert client.post("/generate", json={"prompt": "a"}).status_code == 200
+
+    def test_queued_work_that_times_out_never_runs(self, client, system, stalled):
+        pool = api.WorkPool(workers=1, max_pending=2, timeout=0.1)
+        with patch("api.compute_pool", pool):
+            statuses = [
+                client.post("/generate", json={"prompt": "a"}).status_code for _ in range(3)
+            ]
+        assert statuses == [504, 504, 504]
+        stalled.set()
+        pool._executor.shutdown(wait=True)
+        assert system.analyst.analyze.call_count == 1
+
+
+class TestRejectedPrompts:
+    """Contract with core/: a ValueError from analyze() or design() is the user's 400."""
+
+    class NotUnderstood(ValueError):
+        pass
+
+    @pytest.mark.parametrize("path", PROMPT_PATHS)
+    @pytest.mark.parametrize("stage", ["analyze", "design"])
+    def test_value_error_becomes_400(self, client, system, path, stage):
+        agent = system.analyst if stage == "analyze" else system.architect
+        getattr(agent, stage).side_effect = self.NotUnderstood("I did not understand 'xyz'.")
+        response = client.post(path, json={"prompt": "xyz"})
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert detail["error"] == "I did not understand 'xyz'."
+        assert detail["error_type"] == "ValidationError"
+        assert detail["hint"]
+
+    @pytest.mark.parametrize("path", PROMPT_PATHS)
+    def test_internal_pydantic_text_is_not_shown(self, client, system, path):
+        system.architect.design.side_effect = lambda spec: api.OracleRequest()
+        response = client.post(path, json={"prompt": "xyz"})
+        assert response.status_code == 400
+        assert "OracleRequest" not in response.text
