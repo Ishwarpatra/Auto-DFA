@@ -318,6 +318,87 @@
   touch-action: none;
 }
 
+/* Tracing: what is traced turns blue, everything else fades */
+.dfa-item {
+  transition: opacity 0.12s ease;
+  outline: none; /* the highlight itself shows where keyboard focus is */
+}
+
+.dfa-item:focus-visible {
+  outline: none;
+}
+
+.dfa-item.is-dim {
+  opacity: 0.12;
+}
+
+.dfa-arrow.is-on .dfa-edge {
+  stroke: #1d4ed8;
+  stroke-width: 4;
+}
+
+.dfa-label.is-on rect {
+  fill: #dbeafe;
+  stroke: #1d4ed8;
+  stroke-width: 3;
+}
+
+.dfa-state.is-on circle:first-child {
+  stroke: #1d4ed8;
+  stroke-width: 4;
+}
+
+.dfa-state:focus circle:first-child {
+  stroke-width: 7;
+}
+
+/* Transition table inside the properties panel */
+.transition-list {
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+
+.transition-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.transition-scroll {
+  margin-top: 8px;
+  max-height: max(96px, calc(100vh - 380px));
+  overflow: auto;
+}
+
+.transition-list table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.transition-list th {
+  position: sticky;
+  top: 0;
+  background: white;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.transition-list th,
+.transition-list td {
+  padding: 2px 8px 2px 0;
+}
+
+.transition-list tr.next-state td {
+  border-top: 1px solid var(--border-color);
+}
+
+.transition-note {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 /* Available to screen readers only */
 .visually-hidden {
   position: absolute;
@@ -459,6 +540,10 @@
     flex: none;
     height: 65vh;
     margin: 12px;
+  }
+
+  .transition-scroll {
+    max-height: 50vh;
   }
 
   /* Below the diagram instead of on top of it */

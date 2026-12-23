@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import Diagram from "./Diagram";
+import TransitionList from "./TransitionList";
 import { drawingBlocker, listNames } from "../diagramLayout";
 
 export default function Canvas({ data, loading, error }) {
@@ -81,30 +82,33 @@ export default function Canvas({ data, loading, error }) {
       </div>
 
       {/* DFA Info Panel */}
-      <div ref={panelRef} className="dfa-info" role="status" aria-live="polite" aria-label="DFA properties">
-        <div className="dfa-info-title">DFA Properties</div>
-        <div className="dfa-info-item">
-          <span className="dfa-info-label">States</span>
-          <span className="dfa-info-value">{data.dfa.states.length}</span>
+      <div ref={panelRef} className="dfa-info">
+        <div role="status" aria-live="polite" aria-label="DFA properties">
+          <div className="dfa-info-title">DFA Properties</div>
+          <div className="dfa-info-item">
+            <span className="dfa-info-label">States</span>
+            <span className="dfa-info-value">{data.dfa.states.length}</span>
+          </div>
+          <div className="dfa-info-item">
+            <span className="dfa-info-label">Alphabet</span>
+            <span className="dfa-info-value">{listNames(data.dfa.alphabet)}</span>
+          </div>
+          <div className="dfa-info-item">
+            <span className="dfa-info-label">Accept States</span>
+            <span className="dfa-info-value" title={acceptStates}>
+              {acceptStates
+                ? acceptStates
+                : <em style={{color: 'var(--text-muted)', fontWeight: 400}}>none</em>}
+            </span>
+          </div>
+          <div className="dfa-info-item">
+            <span className="dfa-info-label">Valid</span>
+            <span className={`dfa-info-value ${data.valid === true ? 'dfa-info-valid' : 'dfa-info-invalid'}`}>
+              {data.valid === true ? "✓ Yes" : "✗ No"}
+            </span>
+          </div>
         </div>
-        <div className="dfa-info-item">
-          <span className="dfa-info-label">Alphabet</span>
-          <span className="dfa-info-value">{listNames(data.dfa.alphabet)}</span>
-        </div>
-        <div className="dfa-info-item">
-          <span className="dfa-info-label">Accept States</span>
-          <span className="dfa-info-value" title={acceptStates}>
-            {acceptStates
-              ? acceptStates
-              : <em style={{color: 'var(--text-muted)', fontWeight: 400}}>none</em>}
-          </span>
-        </div>
-        <div className="dfa-info-item">
-          <span className="dfa-info-label">Valid</span>
-          <span className={`dfa-info-value ${data.valid === true ? 'dfa-info-valid' : 'dfa-info-invalid'}`}>
-            {data.valid === true ? "✓ Yes" : "✗ No"}
-          </span>
-        </div>
+        {blocker?.reason !== "invalid" && <TransitionList dfa={data.dfa} />}
       </div>
     </div>
   );

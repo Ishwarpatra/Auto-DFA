@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampView, describeDfa, drawingBlocker, layoutDiagram, listNames, pickLayout, viewBoxFor } from "./diagramLayout.js";
+import {
+  clampView, describeDfa, drawingBlocker, layoutDiagram, listNames, pickLayout, traced, transitionRows, viewBoxFor,
+} from "./diagramLayout.js";
 
 const dfa = (accept, transitions) => {
   const states = Object.keys(transitions);
@@ -15,7 +17,13 @@ const FIXTURES = {
   "contains '01'": dfa(["q2"], { q0: t("q1", "q0"), q1: t("q1", "q2"), q2: t("q2", "q2") }),
   "divisible by 5": divisibleBy(5),
   "even number of 1s": dfa(["q0"], { q0: t("q0", "q1"), q1: t("q1", "q0") }),
+  "divisible by 7": divisibleBy(7),
   "divisible by 12": divisibleBy(12),
+  // Three symbols: what the backend returns for this prompt.
+  "contains 'abc'": dfa(["q3"], {
+    q0: { a: "q1", b: "q0", c: "q0" }, q1: { a: "q1", b: "q2", c: "q0" },
+    q2: { a: "q1", b: "q0", c: "q3" }, q3: { a: "q3", b: "q3", c: "q3" },
+  }),
   "starts with 'ab'": dfa(["q2"], {
     q0: { a: "q1", b: "q_dead" }, q1: { a: "q_dead", b: "q2" },
     q2: { a: "q2", b: "q2" }, q_dead: { a: "q_dead", b: "q_dead" },
@@ -146,10 +154,10 @@ test("E03 a response that does not say it is valid is treated as not valid", () 
 });
 
 test("E04 machines too large to draw are refused", () => {
-  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(50) }), null);
-  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(51) }).reason, "too-large");
+  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(30) }), null);
+  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(31) }).reason, "too-large");
   // Few states but too many arrows also counts.
-  const ids = Array.from({ length: 13 }, (_, i) => `q${i}`);
+  const ids = Array.from({ length: 9 }, (_, i) => `q${i}`);
   const complete = dfa(["q0"], Object.fromEntries(ids.map((s) => [s, Object.fromEntries(ids.map((d, i) => [String(i), d]))])));
   assert.equal(drawingBlocker({ valid: true, dfa: complete }).reason, "too-large");
 });
@@ -192,3 +200,102 @@ for (const [name, machine] of Object.entries(FIXTURES)) {
     });
   }
 }
+
+// E12: long, bunched arrows cannot be told apart.
+const lengthOf = (points) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i].x, p.y - points[i].y), 0);
+const gapBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+for (const [name, machine] of Object.entries(FIXTURES)) {
+  for (const vertical of [false, true]) {
+    const way = vertical ? " (top to bottom)" : "";
+
+    test(`E12 the two arrows between a pair of states are well apart: ${name}${way}`, () => {
+      const { edges } = layoutDiagram(machine, { vertical });
+      for (const e of edges) {
+        const back = e.src !== e.dest && edges.find((o) => o.src === e.dest && o.dest === e.src);
+        if (!back) continue;
+        const gap = gapBetween(e.points[e.points.length >> 1], back.points[back.points.length >> 1]);
+        assert.ok(gap >= 44, `${e.src}<->${e.dest} are ${gap.toFixed(0)} apart`);
+      }
+    });
+
+    test(`E12 arrows do not pile up where they meet a state: ${name}${way}`, () => {
+      const { nodes, edges } = layoutDiagram(machine, { vertical });
+      for (const n of nodes) {
+        const ends = edges.flatMap((e) => [
+          ...(e.src === n.id ? [{ edge: e, at: e.points[0] }] : []),
+          ...(e.dest === n.id ? [{ edge: e, at: e.points.at(-1) }] : []),
+        ]);
+        ends.forEach((a, i) => ends.slice(i + 1).forEach((b) => {
+          const gap = gapBetween(a.at, b.at);
+          assert.ok(gap >= 9, `at ${n.id}: ${a.edge.src}->${a.edge.dest} and ${b.edge.src}->${b.edge.dest} are ${gap.toFixed(1)} apart`);
+        }));
+      }
+    });
+
+    test(`E12 no arrow takes a long way round: ${name}${way}`, () => {
+      const { nodes, edges } = layoutDiagram(machine, { vertical });
+      const at = (id) => nodes.find((n) => n.id === id);
+      for (const e of edges.filter((o) => o.src !== o.dest)) {
+        const ratio = lengthOf(e.points) / gapBetween(at(e.src), at(e.dest));
+        assert.ok(ratio <= 1.35, `${e.src}->${e.dest} is ${ratio.toFixed(2)} times the straight distance`);
+      }
+    });
+  }
+
+  test(`E12 states are placed in reading order from the start state: ${name}`, () => {
+    const { nodes } = layoutDiagram(machine);
+    const order = [...new Set(transitionRows(machine).map((r) => r.from))];
+    assert.equal(order[0], machine.start_state);
+    const placed = order.map((id) => nodes.find((n) => n.id === id));
+    placed.slice(1).forEach((n, i) => {
+      const before = placed[i];
+      assert.ok(n.x > before.x || (n.x === before.x && n.y > before.y), `${n.id} is placed before ${before.id}`);
+    });
+  });
+
+  test(`E12 the transition list has exactly the arrows that are drawn: ${name}`, () => {
+    const rows = transitionRows(machine).map((r) => `${r.from} ${r.symbol} ${r.to}`);
+    const drawn = layoutDiagram(machine).edges.flatMap((e) => e.symbols.map((symbol) => `${e.src} ${symbol} ${e.dest}`));
+    assert.equal(rows.length, machine.states.length * machine.alphabet.length);
+    assert.deepEqual([...rows].sort(), [...drawn].sort());
+    assert.ok(rows[0].startsWith(`${machine.start_state} ${machine.alphabet[0]} `));
+  });
+}
+
+test("E12 tracing a state picks out its arrows and the states at their other ends", () => {
+  const { edges } = layoutDiagram(FIXTURES["contains '01'"]);
+  const q1 = traced(edges, { state: "q1" });
+  assert.deepEqual([...q1.edges].sort(), ["q0->q1", "q1->q1", "q1->q2"]);
+  assert.deepEqual([...q1.states].sort(), ["q0", "q1", "q2"]);
+  const q2 = traced(edges, { state: "q2" });
+  assert.deepEqual([...q2.states].sort(), ["q1", "q2"]);
+});
+
+test("E12 tracing an arrow picks out only that arrow and its two ends", () => {
+  const { edges } = layoutDiagram(FIXTURES["divisible by 5"]);
+  const one = traced(edges, { src: "r2", dest: "r0" });
+  assert.deepEqual([...one.edges], ["r2->r0"]);
+  assert.deepEqual([...one.states].sort(), ["r0", "r2"]);
+  assert.equal(traced(edges, null), null);
+});
+
+// Many arrows into one state, as with a dead state everything falls into.
+const funnel = (n) => dfa([`q${n - 1}`], Object.fromEntries([
+  ...Array.from({ length: n }, (_, i) => [`q${i}`, t(`q${Math.min(i + 1, n - 1)}`, "q_dead")]),
+  ["q_dead", t("q_dead", "q_dead")],
+]));
+
+test("E12 no arrow cuts through the circle it starts or ends at, even when many meet there", () => {
+  for (const machine of [funnel(6), funnel(14), funnel(30), ...Object.values(FIXTURES)]) {
+    for (const vertical of [false, true]) {
+      const { nodes, edges } = layoutDiagram(machine, { vertical });
+      for (const e of edges) {
+        for (const n of nodes.filter((o) => o.id === e.src || o.id === e.dest)) {
+          const inside = e.points.filter((p) => gapBetween(p, n) < n.r - 3);
+          assert.equal(inside.length, 0, `${machine.states.length} states: ${e.src}->${e.dest} runs inside ${n.id}`);
+        }
+      }
+    }
+  }
+});

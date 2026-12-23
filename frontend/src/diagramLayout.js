@@ -8,9 +8,11 @@ export const MAX_FIT_SCALE = 1.3;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
 
-const MAX_STATES = 50;
-const MAX_ARROWS = 150;
+// Past these the picture cannot be read and takes seconds to lay out.
+const MAX_STATES = 30;
+const MAX_ARROWS = 70;
 const MAX_NAMES = 20;
+const MAX_ROWS = 2000;
 
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 46;
@@ -20,7 +22,11 @@ const LABEL_CHARS_PER_LINE = 14;
 const SAMPLE_SPACING = 5;
 const MARGIN = 16;
 const LABEL_CLEARANCE = 7; // empty space wanted around a label, so it reads as one arrow's
-const BENDS = [30, 46, 65, 90, 115, 140, 200, 270, 350, 440, 540];
+const BENDS = [16, 30, 46, 65, 90, 115, 140, 200, 270, 350, 440, 540];
+const MIN_PAIR_BEND = 46; // keeps the arrows there and back clearly apart
+const MAX_DETOUR = 1.3; // curve length over the straight distance between the states
+const END_GAP = 10; // room between two arrow ends on the same state
+const MAX_END_TURN = 1; // radians an end may be moved, so no arrow is dragged to the far side
 const LOOP_ANGLES = { horizontal: [-90, 90, -135, -45, 135, 45, 180, 0], vertical: [0, 180, -45, 45, -135, 135, -90, 90] };
 
 export function groupEdges(transitions) {
@@ -35,6 +41,9 @@ export function groupEdges(transitions) {
   return [...groups.values()];
 }
 
+// Whether the transition table can show every row without slowing the page down.
+export const listable = ({ states, alphabet }) => states.length * alphabet.length <= MAX_ROWS;
+
 // Why a result must not be drawn, or null if it may be. Anything the server did not
 // mark valid is not drawn: students would take a picture to be the right answer.
 export function drawingBlocker({ valid, message, dfa }) {
@@ -42,7 +51,7 @@ export function drawingBlocker({ valid, message, dfa }) {
   if (dfa.states.length > MAX_STATES || groupEdges(dfa.transitions).length > MAX_ARROWS) {
     return {
       reason: "too-large",
-      detail: `This DFA is too large to draw: it has ${dfa.states.length} states. The limit is ${MAX_STATES} states and ${MAX_ARROWS} arrows.`,
+      detail: `This DFA is too large to draw: it has ${dfa.states.length} states. The limit is ${MAX_STATES} states and ${MAX_ARROWS} arrows.${listable(dfa) ? " The transition table lists it in full." : ""}`,
     };
   }
   return null;
@@ -69,8 +78,9 @@ export function describeDfa({ states, start_state, accept_states, transitions })
   ];
 }
 
-function placeStates({ states, start_state, transitions }, radius, vertical) {
-  // Breadth-first order also orders the states inside a column, which keeps arrows short.
+// The order the machine is read in: the start state, then breadth first. `rank` is
+// the number of steps from the start.
+function readingOrder({ states, start_state, transitions }) {
   const rank = new Map([[start_state, 0]]);
   const order = [start_state];
   for (let i = 0; i < order.length; i++) {
@@ -88,7 +98,32 @@ function placeStates({ states, start_state, transitions }, radius, vertical) {
       order.push(s);
     }
   }
+  return { rank, order };
+}
 
+// Every transition as one row, in reading order: the same data the drawing uses.
+export function transitionRows(dfa) {
+  const position = (symbol) => dfa.alphabet.indexOf(symbol);
+  return readingOrder(dfa).order.flatMap((from) =>
+    Object.entries(dfa.transitions[from] ?? {})
+      .sort(([a], [b]) => position(a) - position(b))
+      .map(([symbol, to]) => ({ from, symbol, to })));
+}
+
+// What to highlight while a state ({ state }) or an arrow ({ src, dest }) is traced.
+export function traced(edges, target) {
+  if (!target) return null;
+  const chosen = edges.filter((e) =>
+    target.state === undefined ? e.src === target.src && e.dest === target.dest : e.src === target.state || e.dest === target.state);
+  return {
+    states: new Set([...(target.state === undefined ? [] : [target.state]), ...chosen.flatMap((e) => [e.src, e.dest])]),
+    edges: new Set(chosen.map((e) => `${e.src}->${e.dest}`)),
+  };
+}
+
+function placeStates(dfa, radius, vertical) {
+  // Reading order also orders the states inside a column.
+  const { rank, order } = readingOrder(dfa);
   const columns = new Map();
   for (const s of order) {
     if (!columns.has(rank.get(s))) columns.set(rank.get(s), []);
@@ -136,11 +171,53 @@ function curve(control) {
   return { control, points, d };
 }
 
+const lengthOf = (points) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i].x, p.y - points[i].y), 0);
+
+// Moves arrow ends around each state until no two sit on top of each other, so every
+// arrowhead can be followed back to its own line. Self-loops stay where they are.
+function spreadEnds(nodes, arrows, loops, radius) {
+  const wanted = 2 * Math.asin(END_GAP / (2 * radius));
+  const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // into -PI..PI
+  for (const node of nodes) {
+    const angle = (p) => Math.atan2(p.y - node.y, p.x - node.x);
+    const ends = [
+      ...arrows.filter((e) => e.src === node.id).map((e) => ({ edge: e, index: 0, angle: angle(e.control[0]) })),
+      ...arrows.filter((e) => e.dest === node.id).map((e) => ({ edge: e, index: 2, angle: angle(e.control[2]) })),
+      ...loops.filter((e) => e.src === node.id).flatMap((e) => [e.control[0], e.control[3]].map((p) => ({ fixed: true, angle: angle(p) }))),
+    ];
+    // With very many arrows the full gap does not fit round the circle.
+    const apart = Math.min(wanted, (2 * Math.PI) / (ends.length + 1));
+    for (const end of ends) end.from = end.angle;
+    for (let pass = 0; pass < 40; pass++) {
+      ends.sort((a, b) => a.angle - b.angle);
+      let moved = false;
+      ends.forEach((a, i) => {
+        const b = ends[(i + 1) % ends.length];
+        const gap = (b.angle - a.angle + 2 * Math.PI) % (2 * Math.PI);
+        if (a === b || gap >= apart || (a.fixed && b.fixed)) return;
+        const push = (apart - gap + 0.001) / (a.fixed || b.fixed ? 1 : 2);
+        if (!a.fixed) a.angle = turn(a.angle - push);
+        if (!b.fixed) b.angle = turn(b.angle + push);
+        moved = true;
+      });
+      if (!moved) break;
+    }
+    for (const end of ends.filter((e) => !e.fixed)) {
+      const reach = radius + (end.index ? 2 : 0);
+      end.angle = end.from + Math.max(-MAX_END_TURN, Math.min(MAX_END_TURN, turn(end.angle - end.from)));
+      const control = [...end.edge.control];
+      control[end.index] = { x: node.x + Math.cos(end.angle) * reach, y: node.y + Math.sin(end.angle) * reach };
+      Object.assign(end.edge, curve(control));
+    }
+  }
+}
+
 // Buckets of curve points, so "is anything near here?" stays fast on big machines.
 function pointGrid(cell) {
   const cells = new Map();
   const key = (i, j) => i * 100003 + j;
   return {
+    clear: () => cells.clear(),
     add(points, owner) {
       for (const p of points) {
         const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell));
@@ -293,7 +370,7 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
     const normal = { x: -(b.y - a.y) / d, y: (b.x - a.x) / d };
     // Two states that point at each other bend to opposite sides (same sign, opposite direction).
     const paired = pairs.has(`${edge.dest}->${edge.src}`);
-    const bends = paired ? BENDS : [0, ...BENDS.flatMap((bend) => [bend, -bend])];
+    const bends = paired ? BENDS.filter((bend) => bend >= MIN_PAIR_BEND) : [0, ...BENDS.flatMap((bend) => [bend, -bend])];
     const route = (bend) => {
       const c = { x: mid.x + normal.x * bend, y: mid.y + normal.y * bend };
       return curve([towards(a, c, radius), c, towards(b, c, radius + 2)]);
@@ -302,7 +379,8 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
       const hits = nodeHits(points, edge, 10) * 1000;
       if (hits) return hits;
       const open = points.filter((p) => Math.hypot(p.x - a.x, p.y - a.y) > radius + 22 && Math.hypot(p.x - b.x, p.y - b.y) > radius + 22);
-      return open.filter((p) => grid.near(p, 10)).length * 8;
+      const detour = lengthOf(points) / d > MAX_DETOUR ? 600 : 0;
+      return detour + open.filter((p) => grid.near(p, 10)).length * 8;
     });
   }
 
@@ -316,6 +394,11 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
       return nodeHits(points, edge, 8) * 1000 + open.filter((q) => grid.near(q, 12)).length * 20;
     });
   }
+
+  spreadEnds(nodes, arrows, loops, radius);
+  grid.clear();
+  grid.add(curve([startArrow.from, startArrow.to]).points, startArrow);
+  for (const edge of [...arrows, ...loops]) grid.add(edge.points, edge);
 
   // Second pass: the first labels were placed before the later arrows existed.
   const edges = [...arrows, ...loops];
