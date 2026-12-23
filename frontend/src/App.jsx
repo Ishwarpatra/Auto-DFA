@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Canvas from "./components/Canvas";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { isSubmitShortcut } from "./shortcuts";
 import "./App.css";
 
 // API URL from environment variable with fallback to localhost for development
@@ -103,7 +104,7 @@ export default function App() {
   };
 
   const handleKeyPress = (e) => {
-    if (e.key === "Enter" && e.ctrlKey) {
+    if (isSubmitShortcut(e, loading)) {
       handleGenerate();
     }
   };
@@ -124,8 +125,9 @@ export default function App() {
           <div className="sidebar-content">
             {/* Prompt Input */}
             <div className="prompt-section">
-              <label className="section-label">Describe Your DFA</label>
+              <label className="section-label" htmlFor="dfa-prompt">Describe Your DFA</label>
               <textarea
+                id="dfa-prompt"
                 className="prompt-textarea"
                 placeholder="Enter a natural language description...
 
@@ -139,7 +141,7 @@ Examples:
                 onKeyDown={handleKeyPress}
               />
               <p className="prompt-hint">
-                Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to generate
+                Press <kbd>Ctrl</kbd> or <kbd>⌘</kbd>+<kbd>Enter</kbd> to generate
               </p>
 
               <button
@@ -163,7 +165,7 @@ Examples:
 
             {/* Quick Examples */}
             <div className="examples-section">
-              <label className="section-label">Quick Examples</label>
+              <div className="section-label">Quick Examples</div>
               <div className="examples-list">
                 {EXAMPLE_PROMPTS.map((example, index) => (
                   <button
