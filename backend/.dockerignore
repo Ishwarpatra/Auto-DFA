@@ -1,0 +1,21 @@
+# Only the service and its pattern config go into the image.
+*
+!src
+!config
+
+src/Dockerfile
+src/tests
+src/requirements-dev.txt
+src/output
+
+# Caches, logs and local environments, at any depth
+**/__pycache__
+**/*.py[cod]
+**/*.log
+**/.cache
+**/.pytest_cache
+**/.coverage
+**/venv
+**/.venv
+# Never bake local secrets into an image
+**/.env*

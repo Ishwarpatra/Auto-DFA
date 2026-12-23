@@ -48,3 +48,6 @@ backend/scripts/debug/
 # Agent customizations & skills
 .agents/
 
+
+# Local secrets (see .env.example)
+.env

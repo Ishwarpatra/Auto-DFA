@@ -1,14 +1,16 @@
 # Auto-DFA: Deterministic Finite Automaton Generator
 
-Auto-DFA is a neuro-symbolic framework for formal language theory and automata computation. It provides bidirectional translation between natural language, Deterministic Finite Automata (DFA), Right-Linear Regular Grammars, and visual state diagrams.
+Auto-DFA is a tool for formal language theory and automata computation. It turns English descriptions into Deterministic Finite Automata (DFA) with fixed rules, and reads DFA diagram images back into Right-Linear Regular Grammars with help from a vision model.
+
+**Where AI is and is not used:** building a DFA from English uses no language model. The prompt is matched by hand-written patterns and the machine is constructed in ordinary code, so only the phrasings those patterns cover are understood. A vision model (Gemini or OpenRouter) is used only for image upload.
 
 ---
 
 ## Capabilities
 
-* **Natural Language to DFA (Forward Pipeline)**: Translates plain English specifications (e.g. "strings ending in '01'", "even number of 1s and divisible by 3") into validated, minimal state machines.
+* **English to DFA (Forward Pipeline)**: Parses supported English phrasings (e.g. "strings ending in '01'", "even number of 1s and divisible by 3") by rule and builds the state machine, which is then checked against the parsed specification.
 * **Image to Grammar & Language (Reverse Pipeline)**: Ingests uploaded DFA diagram images, parses graph structure into strict schemas, derives formal Right-Linear Regular Grammars ($S \to aA, A \to \varepsilon$), and synthesizes natural language descriptions.
-* **Multi-Agent Neuro-Symbolic Architecture**: Separates statistical AI perception from exact mathematical computation (DeterministicValidator, GrammarBuilder, DFAOptimizer).
+* **Separation of model and mathematics**: In the reverse pipeline the vision model only reads the picture and words the description; structure checks and the grammar are computed in code (DeterministicValidator, GrammarBuilder).
 * **Deterministic Minimization & Composition**: Performs Hopcroft/BFS minimization, product construction (AND/OR/NOT), and truth oracle verification.
 * **Interactive Visualization**: Real-time SVG rendering with zoom, pan, touch gestures, and Graphviz DOT / JSON export formats.
 
@@ -17,7 +19,7 @@ Auto-DFA is a neuro-symbolic framework for formal language theory and automata c
 ## Bidirectional Pipeline Architecture
 
 ```
-=== Forward Pipeline: Natural Language to DFA ===
+=== Forward Pipeline: English to DFA (rule-based, no language model) ===
 [User Prompt] 
       │
       ▼
@@ -29,7 +31,7 @@ AnalystAgent ──► LogicSpec (AST) ──► ArchitectAgent ──► DFA Mo
                                                           ▼
                                                      DFAOptimizer
 
-=== Reverse Pipeline: Diagram Image to Grammar & Language ===
+=== Reverse Pipeline: Diagram Image to Grammar & Language (needs an API key) ===
 [Diagram Image]
       │
       ▼
@@ -41,6 +43,8 @@ GrammarBuilder (Deterministic Math: S -> aA, A -> ε)
       ▼
 DescriberAgent (Natural Language Synthesis)
 ```
+
+"Agent" in these class names means a processing stage. `AnalystAgent` and `ArchitectAgent` do not call a model: `BaseAgent.call_ollama` is a placeholder that returns nothing. `VisionAgent` and `DescriberAgent` call Gemini or OpenRouter when `GEMINI_API_KEY` or `OPENROUTER_API_KEY` is set. The command-line tool (`main.py`) can additionally ask a local Ollama model to repair a DFA that fails validation; the REST API does not.
 
 ---
 
@@ -70,7 +74,7 @@ toc_aiagent/
 │   │   │   ├── providers.py        # Gemini and OpenRouter vision providers
 │   │   │   ├── agents.py           # Analyst, Architect, Vision, and Describer agents
 │   │   │   ├── validator.py        # Graph integrity and semantic validation
-│   │   │   ├── repair.py           # LLM-guided auto-repair engine
+│   │   │   ├── repair.py           # Optional Ollama repair, command line only
 │   │   │   ├── optimizer.py        # State minimization (unreachable/dead state removal)
 │   │   │   ├── product.py          # Product construction for AND/OR/NOT
 │   │   │   ├── oracle.py           # Ground-truth test oracle
@@ -103,13 +107,15 @@ toc_aiagent/
 | `validator.py` | `backend/src/core/` | Graph structural validation and truth simulation |
 | `optimizer.py` | `backend/src/core/` | State minimization and reachability analysis |
 | `product.py` | `backend/src/core/` | Product automata construction for boolean composition |
-| `repair.py` | `backend/src/core/` | Fault localization and repair routines for generated automata |
+| `repair.py` | `backend/src/core/` | Optional Ollama-based repair of DFAs that fail validation (command line only) |
 
 ---
 
 ## Quick Start
 
 ### 1. Backend Setup
+
+Needs **Python 3.12 or later**: the pinned packages do not install on 3.11 or older. 3.12 and 3.13 are tested; CI and the Docker image use 3.12.
 
 ```bash
 cd backend/src
@@ -133,6 +139,18 @@ npm run dev
 ```
 
 The frontend will be available at `http://localhost:5173`.
+
+### Docker
+
+```bash
+docker compose up -d --build --wait
+```
+
+Then open `http://localhost:5173`. For image upload, first copy `.env.example` to `.env` and set `GEMINI_API_KEY` or `OPENROUTER_API_KEY`.
+
+**This setup is for one machine only.** It has no authentication, so the web page (5173) and the API (8000) are both published on `127.0.0.1` and other computers cannot reach them. Do not publish them more widely.
+
+**Setting `API_KEY` breaks the web page.** The API then refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`) that lack a matching `X-API-Key` header, and the page sends none, so every request from it gets 401. Compose therefore does not pass `API_KEY` to the containers. This stays so until it is decided how the page logs in.
 
 ---
 

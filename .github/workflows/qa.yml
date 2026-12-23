@@ -1,25 +1,29 @@
-name: DFA Logic QA Pipeline
+name: CI
 
 on:
   push:
-    branches: [ main, master, develop ]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/qa.yml'
+    branches: [ main, master, develop, dev ]
   pull_request:
-    branches: [ main, master ]
-    paths:
-      - 'backend/**'
+    branches: [ main, master, develop, dev ]
   # Allow manual trigger
   workflow_dispatch:
     inputs:
       test_count:
-        description: 'Number of tests to run'
+        description: 'Number of QA tests to run'
         required: false
         default: '50'
 
+permissions:
+  contents: read
+
+# "shell: bash" runs with -e -o pipefail, so a failure inside a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
 env:
-  ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: 'true'
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '24'
 
 jobs:
   # ==========================================================================
@@ -27,79 +31,240 @@ jobs:
   # ==========================================================================
   unit-tests:
     name: Unit Tests
-    runs-on: ubuntu-latest
-    
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.10'
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
-      
+          cache-dependency-path: backend/src/requirements.txt
+
       - name: Install dependencies
-        run: |
-          cd backend/src
-          pip install -r requirements-dev.txt
+        run: pip install -r backend/src/requirements.txt pytest==9.2.0 pytest-cov==7.1.0 httpx==0.29.0
+
+      - name: Check build configuration
+        run: python .github/workflows/ci/check_build_config.py
 
       - name: Run unit tests with coverage
+        working-directory: backend/src
+        run: python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov-fail-under=80 --cov-report=term-missing
+
+  # ==========================================================================
+  # Lint and type checks
+  # ==========================================================================
+  lint:
+    name: Lint and type check (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+          cache-dependency-path: backend/src/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/src/requirements.txt ruff==0.17.8 mypy==2.5.0
+
+      - name: Lint and code security scan
+        run: ruff check --config .github/workflows/ci/ruff.toml backend
+
+      - name: Type check
+        working-directory: backend/src
+        run: mypy --config-file ../../.github/workflows/ci/mypy.ini main.py api.py core
+
+  # ==========================================================================
+  # Frontend
+  # ==========================================================================
+  frontend:
+    name: Frontend lint, tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Check that no placeholder or development API address was built in
+        working-directory: frontend
         run: |
-          cd backend/src
-          python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov-fail-under=80 --cov-report=term-missing
-  
+          if grep -rnoE 'api\.yourdomain\.com|localhost:8000' dist; then
+            echo "The production bundle points at the wrong API address."
+            exit 1
+          fi
+
+  # ==========================================================================
+  # Dependency and secret scans. Nothing here uploads the repository:
+  # the audits send only package names and versions.
+  # ==========================================================================
+  security:
+    name: Dependency and secret scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # gitleaks v8.30.1, pinned by digest, with no network access.
+      - name: Scan history for secrets
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --no-banner /repo
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Audit Python dependencies
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit --strict --no-deps --disable-pip -r backend/src/requirements.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+  # ==========================================================================
+  # Docker images: build both, start them, smoke test. Nothing is pushed.
+  # ==========================================================================
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait
+
+      - name: Smoke test
+        run: bash .github/workflows/ci/smoke_test.sh
+
+      - name: Show container logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down
+
   # ==========================================================================
   # Oracle QA Pipeline - Black Box testing with ground truth validation
   # ==========================================================================
   oracle-qa:
     name: Oracle QA Pipeline
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: unit-tests
-    
+
     env:
       TEST_COUNT: ${{ github.event.inputs.test_count || '50' }}
-    
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.10'
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
-      
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y graphviz
-      
+          cache-dependency-path: backend/src/requirements.txt
+
       - name: Install Python dependencies
-        run: |
-          cd backend/src
-          pip install -r requirements.txt
+        run: pip install -r backend/src/requirements.txt
 
       - name: Generate test cases
-        run: |
-          cd backend/qa
-          python generate_tests.py --output qa_tests.csv --count $TEST_COUNT
+        working-directory: backend/qa
+        run: python generate_tests.py --output qa_tests.csv --count "$TEST_COUNT"
 
       - name: Run QA Pipeline
-        id: qa
+        working-directory: backend/qa
         run: |
-          cd backend/qa
           python batch_verify.py \
             --input qa_tests.csv \
             --output qa_results.csv \
             --save-failures \
             --no-color \
             2>&1 | tee qa_output.log
-        continue-on-error: true
+
+      # A gate that cannot fail is worse than none: give it one wrong expectation.
+      # Runs after the QA pipeline so that a broken gate does not hide its results.
+      - name: Check that a QA failure fails the step
+        if: ${{ !cancelled() }}
+        working-directory: backend/qa
+        run: |
+          printf '%s\n' \
+            'prompt,category,expected_type,difficulty,must_accept,must_reject,is_contradiction' \
+            "ends with '01',selftest,ENDS_WITH,easy,,01,false" > selftest.csv
+          code=0
+          python batch_verify.py --input selftest.csv --output selftest_results.csv > selftest.log 2>&1 || code=$?
+          if [ "$code" -ne 1 ] || ! grep -q ',ORACLE_FAIL,' selftest_results.csv; then
+            cat selftest.log
+            echo "The QA script did not report a wrong answer as a failure (exit $code)."
+            exit 1
+          fi
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qa-results
           path: |
@@ -109,72 +274,39 @@ jobs:
             backend/qa/failed_prompts_bank.csv
           retention-days: 30
 
-      - name: Check QA results
-        run: |
-          if [ -f backend/qa/qa_results.csv ]; then
-            echo "=== QA Results Summary ==="
-            head -20 backend/qa/qa_results.csv
-            
-            # Count results
-            TOTAL=$(tail -n +2 backend/qa/qa_results.csv | wc -l)
-            PASSED=$(grep -c ",PASS," backend/qa/qa_results.csv || echo 0)
-            FAILED=$(grep -c ",FAIL," backend/qa/qa_results.csv || echo 0)
-            ORACLE_FAILED=$(grep -c ",ORACLE_FAIL," backend/qa/qa_results.csv || echo 0)
-            
-            echo ""
-            echo "Total: $TOTAL"
-            echo "Passed: $PASSED"
-            echo "Failed (Internal): $FAILED"
-            echo "Failed (Oracle): $ORACLE_FAILED"
-            
-            if [ "$ORACLE_FAILED" -gt 0 ]; then
-              echo ""
-              echo "WARNING: ORACLE FAILURES DETECTED - Analyst may be misinterpreting prompts!"
-              echo "Check failed_prompts_bank.csv for details."
-            fi
-          fi
-      
-      - name: Fail if tests failed
-        if: steps.qa.outcome == 'failure'
-        run: |
-          echo "ERROR: QA Pipeline failed. Check artifacts for details."
-          exit 1
-  
   # ==========================================================================
   # Extended QA - Full test suite (only on main branch)
   # ==========================================================================
   extended-qa:
     name: Extended QA (Full Suite)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     needs: oracle-qa
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-    
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.10'
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
-      
+          cache-dependency-path: backend/src/requirements.txt
+
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y graphviz
-          cd backend/src
-          pip install -r requirements.txt
+        run: pip install -r backend/src/requirements.txt
 
       - name: Run Extended QA Pipeline
-        run: |
-          cd backend/qa
-          python run_qa_pipeline.py --count 500
-        continue-on-error: true
+        working-directory: backend/qa
+        run: python run_qa_pipeline.py --count 500
 
       - name: Upload extended results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-qa-results
           path: backend/qa/qa_output/

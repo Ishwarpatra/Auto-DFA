@@ -21,7 +21,6 @@ build/
 # Docker
 Dockerfile
 .dockerignore
-nginx.conf
 
 # Environment files (handled separately)
 .env.local
