@@ -11,6 +11,7 @@ Security features:
 """
 
 import hmac
+import ipaddress
 import json
 import re
 import base64
@@ -42,7 +43,27 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # --- Rate Limiter ---
-limiter = Limiter(key_func=get_remote_address)
+# Addresses or CIDR ranges of the reverse proxy, comma-separated. Only these may
+# name the client, through X-Real-IP (which nginx overwrites on every request).
+TRUSTED_PROXIES = [
+    ipaddress.ip_network(part.strip())
+    for part in os.environ.get("TRUSTED_PROXY_IPS", "").split(",")
+    if part.strip()
+]
+
+
+def client_address(request: Request) -> str:
+    """The address the rate limit is counted against."""
+    peer = get_remote_address(request)
+    try:
+        if any(ipaddress.ip_address(peer) in network for network in TRUSTED_PROXIES):
+            return str(ipaddress.ip_address(request.headers.get("x-real-ip", "")))
+    except ValueError:
+        pass  # not an IP address: count against the peer
+    return peer
+
+
+limiter = Limiter(key_func=client_address)
 
 # --- API Key Auth (optional) ---
 # Set API_KEY to enable auth. Unset or blank = disabled.

@@ -239,3 +239,85 @@ class TestAuthConfiguration:
             with TestClient(app):
                 pass
         assert "authentication is OFF" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# B05: rate limits follow the real client address behind the proxy
+# ---------------------------------------------------------------------------
+
+PROXY = "172.28.0.10"
+
+
+@pytest.fixture
+def connect(system):
+    """Return a factory of clients that connect from a given address."""
+    opened = []
+
+    def _connect(peer):
+        app.state.system = system
+        c = TestClient(app, client=(peer, 50000))
+        opened.append(c)
+        return c
+
+    yield _connect
+    for c in opened:
+        c.close()
+
+
+def _generate_until_limited(client, headers):
+    """Use up the 10/minute budget of /generate and return the next status."""
+    for _ in range(10):
+        assert client.post("/generate", json={"prompt": "x"}, headers=headers).status_code == 200
+    return client.post("/generate", json={"prompt": "x"}, headers=headers).status_code
+
+
+class TestRateLimitClientAddress:
+    @pytest.fixture(autouse=True)
+    def trust_the_proxy(self):
+        with patch.dict(os.environ, {"TRUSTED_PROXY_IPS": PROXY}):
+            trusted = _import_api_with({}).TRUSTED_PROXIES
+        with patch("api.TRUSTED_PROXIES", trusted):
+            yield
+
+    def test_users_behind_the_proxy_have_separate_limits(self, connect):
+        proxy = connect(PROXY)
+        assert _generate_until_limited(proxy, {"X-Real-IP": "203.0.113.1"}) == 429
+        other = proxy.post(
+            "/generate", json={"prompt": "x"}, headers={"X-Real-IP": "203.0.113.2"}
+        )
+        assert other.status_code == 200
+
+    @pytest.mark.parametrize("header", ["X-Real-IP", "X-Forwarded-For"])
+    def test_a_direct_client_cannot_choose_its_address(self, connect, header):
+        direct = connect("198.51.100.7")
+        assert _generate_until_limited(direct, {header: "203.0.113.1"}) == 429
+        rotated = direct.post("/generate", json={"prompt": "x"}, headers={header: "203.0.113.2"})
+        assert rotated.status_code == 429
+
+    def test_forwarded_for_from_the_proxy_is_not_used(self, connect):
+        # nginx appends to X-Forwarded-For, so its first entries are the client's own.
+        proxy = connect(PROXY)
+        assert _generate_until_limited(proxy, {"X-Forwarded-For": "203.0.113.1"}) == 429
+        rotated = proxy.post(
+            "/generate", json={"prompt": "x"}, headers={"X-Forwarded-For": "203.0.113.2"}
+        )
+        assert rotated.status_code == 429
+
+    def test_junk_real_ip_falls_back_to_the_proxy_address(self, connect):
+        proxy = connect(PROXY)
+        assert _generate_until_limited(proxy, {"X-Real-IP": "not-an-address"}) == 429
+        rotated = proxy.post("/generate", json={"prompt": "x"}, headers={"X-Real-IP": "junk"})
+        assert rotated.status_code == 429
+
+
+class TestTrustedProxyConfiguration:
+    def test_nothing_is_trusted_by_default(self):
+        assert _import_api_with({"TRUSTED_PROXY_IPS": ""}).TRUSTED_PROXIES == []
+
+    def test_addresses_and_networks_are_accepted(self):
+        module = _import_api_with({"TRUSTED_PROXY_IPS": " 172.28.0.10, 10.0.0.0/8 "})
+        assert [str(n) for n in module.TRUSTED_PROXIES] == ["172.28.0.10/32", "10.0.0.0/8"]
+
+    def test_a_typo_stops_startup(self):
+        with pytest.raises(ValueError):
+            _import_api_with({"TRUSTED_PROXY_IPS": "frontend"})
