@@ -314,8 +314,8 @@
   width: 100%;
   height: 100%;
   user-select: none;
-  /* A drag on the diagram pans it instead of scrolling the page */
-  touch-action: none;
+  /* One finger pans the diagram instead of scrolling the page; two still zoom */
+  touch-action: pinch-zoom;
 }
 
 /* Tracing: what is traced turns blue, everything else fades */
