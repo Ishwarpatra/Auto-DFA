@@ -173,3 +173,22 @@ test("E07 the spoken description gives every transition", () => {
   const none = describeDfa(dfa([], { q0: t("q0", "q0") }));
   assert.match(none[0], /1 state\. Start state q0\. No accept states\./);
 });
+
+// Where arrows cross, a label must still clearly belong to one of them.
+for (const [name, machine] of Object.entries(FIXTURES)) {
+  for (const vertical of [false, true]) {
+    test(`E10 other arrows and labels keep clear of each label: ${name}${vertical ? " (top to bottom)" : ""}`, () => {
+      const { edges } = layoutDiagram(machine, { vertical });
+      const grow = (b, by) => ({ minX: b.minX - by, minY: b.minY - by, maxX: b.maxX + by, maxY: b.maxY + by });
+      for (const e of edges) {
+        const zone = grow(boxOf(e.label), 6);
+        for (const other of edges) {
+          if (other === e) continue;
+          const through = other.points.some((p) => p.x > zone.minX && p.x < zone.maxX && p.y > zone.minY && p.y < zone.maxY);
+          assert.ok(!through, `${other.src}->${other.dest} runs by the label of ${e.src}->${e.dest}`);
+          assert.ok(!overlaps(zone, grow(boxOf(other.label), 6)), `labels of ${e.src}->${e.dest} and ${other.src}->${other.dest} are side by side`);
+        }
+      }
+    });
+  }
+}

@@ -19,7 +19,8 @@ const LINE_HEIGHT = 18;
 const LABEL_CHARS_PER_LINE = 14;
 const SAMPLE_SPACING = 5;
 const MARGIN = 16;
-const BENDS = [46, 90, 140, 200, 270, 350, 440, 540];
+const LABEL_CLEARANCE = 7; // empty space wanted around a label, so it reads as one arrow's
+const BENDS = [30, 46, 65, 90, 115, 140, 200, 270, 350, 440, 540];
 const LOOP_ANGLES = { horizontal: [-90, 90, -135, -45, 135, 45, 180, 0], vertical: [0, 180, -45, 45, -135, 135, -90, 90] };
 
 export function groupEdges(transitions) {
@@ -138,7 +139,7 @@ function curve(control) {
 // Buckets of curve points, so "is anything near here?" stays fast on big machines.
 function pointGrid(cell) {
   const cells = new Map();
-  const key = (i, j) => `${i},${j}`;
+  const key = (i, j) => i * 100003 + j;
   return {
     add(points, owner) {
       for (const p of points) {
@@ -164,6 +165,7 @@ function pointGrid(cell) {
           for (const q of cells.get(key(i, j)) ?? []) {
             if (q.owner !== owner && q.x > box.minX && q.x < box.maxX && q.y > box.minY && q.y < box.maxY) found++;
           }
+          if (found >= 10) return found;
         }
       }
       return found;
@@ -185,16 +187,6 @@ function labelLines(symbols) {
     else lines[lines.length - 1] = line ? `${line} ${piece}` : piece;
   });
   return lines;
-}
-
-function lowestCost(candidates, cost) {
-  let best, bestCost = Infinity;
-  for (const candidate of candidates) {
-    const c = cost(candidate);
-    if (c < bestCost) [best, bestCost] = [candidate, c];
-    if (c === 0) break;
-  }
-  return best;
 }
 
 export function layoutDiagram(dfa, { vertical = false } = {}) {
@@ -224,11 +216,74 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
   const loops = groups.filter((e) => e.src === e.dest);
   const arrows = groups.filter((e) => e.src !== e.dest).sort((a, b) => span(a) - span(b));
 
-  const nodeHits = (points, edge, clearance) =>
-    nodes.reduce((hits, n) => {
-      if (n.id === edge.src || n.id === edge.dest) return hits;
+  const extent = (points) => points.reduce((b, p) => ({
+    minX: Math.min(b.minX, p.x), minY: Math.min(b.minY, p.y), maxX: Math.max(b.maxX, p.x), maxY: Math.max(b.maxY, p.y),
+  }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+  const touches = (a, b, by) => a.minX - by < b.maxX && a.maxX + by > b.minX && a.minY - by < b.maxY && a.maxY + by > b.minY;
+
+  const nodeHits = (points, edge, clearance) => {
+    const around = extent(points);
+    return nodes.reduce((hits, n, i) => {
+      if (n.id === edge.src || n.id === edge.dest || !touches(nodeBoxes[i], around, clearance)) return hits;
       return hits + points.filter((p) => Math.hypot(p.x - n.x, p.y - n.y) < n.r + clearance).length;
     }, 0);
+  };
+
+  const nodeBoxes = nodes.map((n) => boxAround(n.x, n.y, 2 * n.r + 4, 2 * n.r + 4));
+  const labels = []; // boxes of the labels placed so far
+  const startText = boxAround(startArrow.text.x, startArrow.text.y, startArrow.text.w, startArrow.text.h);
+  const slots = Array.from({ length: 41 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.02);
+
+  // Slide a label along its arrow, nearest the middle first, to the clearest spot.
+  const placeLabel = (edge, control) => {
+    const lines = labelLines(edge.symbols);
+    const w = Math.max(...lines.map((l) => l.length)) * 9 + 14;
+    const h = lines.length * LINE_HEIGHT + 8;
+    const cost = (slot) => {
+      const at = bezier(control, slot);
+      const box = boxAround(at.x, at.y, w, h);
+      const zone = boxAround(at.x, at.y, w + 2 * LABEL_CLEARANCE, h + 2 * LABEL_CLEARANCE);
+      const wide = boxAround(at.x, at.y, w + 4 * LABEL_CLEARANCE, h + 4 * LABEL_CLEARANCE);
+      const covered = [...labels, startText, ...nodeBoxes].reduce((sum, other) => sum + overlapArea(box, other), 0);
+      const crowded = labels.some((other) => overlapArea(wide, other) > 0);
+      return (covered && 1000 + covered) + (crowded ? 100 : 0) + grid.inside(zone, edge) * 20 + Math.abs(slot - 0.5) * 10;
+    };
+    let best = 0.5, bestCost = Infinity;
+    for (const slot of slots) {
+      // Slots run outwards from the middle, so no later one can cost less than this.
+      if (Math.abs(slot - 0.5) * 10 >= bestCost) break;
+      const c = cost(slot);
+      if (c < bestCost) [best, bestCost] = [slot, c];
+    }
+    const at = bezier(control, best);
+    return { label: { x: at.x, y: at.y, w, h, lines }, cost: bestCost };
+  };
+
+  // How much a curve runs over, or close by, labels that are already placed.
+  const labelHits = (points) => {
+    const around = extent(points);
+    return labels.reduce((hits, box) => !touches(box, around, LABEL_CLEARANCE) ? hits : hits + points.filter((p) =>
+      p.x > box.minX - LABEL_CLEARANCE && p.x < box.maxX + LABEL_CLEARANCE &&
+      p.y > box.minY - LABEL_CLEARANCE && p.y < box.maxY + LABEL_CLEARANCE).length, 0);
+  };
+
+  // Picks the cheapest curve together with the label that would go on it. `options`
+  // are ordered so that floor(option), the least it can cost, never decreases.
+  const settle = (edge, options, floor, build, curveCost) => {
+    let best, bestCost = Infinity;
+    for (const option of options) {
+      if (floor(option) >= bestCost) break;
+      const candidate = build(option);
+      let cost = floor(option) + curveCost(candidate.points) + labelHits(candidate.points) * 20;
+      if (cost >= bestCost) continue;
+      const placed = placeLabel(edge, candidate.control);
+      cost += placed.cost;
+      if (cost < bestCost) [best, bestCost] = [{ ...candidate, label: placed.label }, cost];
+    }
+    Object.assign(edge, { d: best.d, points: best.points, control: best.control, label: best.label });
+    grid.add(edge.points, edge);
+    labels.push(boxAround(edge.label.x, edge.label.y, edge.label.w, edge.label.h));
+  };
 
   for (const edge of arrows) {
     const a = positions.get(edge.src);
@@ -243,12 +298,12 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
       const c = { x: mid.x + normal.x * bend, y: mid.y + normal.y * bend };
       return curve([towards(a, c, radius), c, towards(b, c, radius + 2)]);
     };
-    const best = lowestCost(bends.map((bend) => ({ bend, ...route(bend) })), ({ bend, points }) => {
+    settle(edge, bends, (bend) => Math.abs(bend) * 0.1, route, (points) => {
+      const hits = nodeHits(points, edge, 10) * 1000;
+      if (hits) return hits;
       const open = points.filter((p) => Math.hypot(p.x - a.x, p.y - a.y) > radius + 22 && Math.hypot(p.x - b.x, p.y - b.y) > radius + 22);
-      return nodeHits(points, edge, 10) * 1000 + open.filter((p) => grid.near(p, 10)).length * 8 + Math.abs(bend) * 0.1;
+      return open.filter((p) => grid.near(p, 10)).length * 8;
     });
-    Object.assign(edge, { d: best.d, points: best.points, control: best.control });
-    grid.add(edge.points, edge);
   }
 
   const angles = LOOP_ANGLES[vertical ? "vertical" : "horizontal"];
@@ -256,38 +311,26 @@ export function layoutDiagram(dfa, { vertical = false } = {}) {
     const p = positions.get(edge.src);
     const loop = (angle) =>
       curve([polar(p, angle - 22, radius), polar(p, angle - 34, radius + 68), polar(p, angle + 34, radius + 68), polar(p, angle + 22, radius + 2)]);
-    const best = lowestCost(angles.map((angle, i) => ({ i, ...loop(angle) })), ({ i, points }) => {
+    settle(edge, angles, (angle) => angles.indexOf(angle), loop, (points) => {
       const open = points.filter((q) => Math.hypot(q.x - p.x, q.y - p.y) > radius + 8);
-      return nodeHits(points, edge, 8) * 1000 + open.filter((q) => grid.near(q, 12)).length * 20 + i;
+      return nodeHits(points, edge, 8) * 1000 + open.filter((q) => grid.near(q, 12)).length * 20;
     });
-    Object.assign(edge, { d: best.d, points: best.points, control: best.control });
-    grid.add(edge.points, edge);
   }
 
-  // Labels: slide along the arrow, nearest the middle first, to the clearest spot.
-  const taken = [boxAround(startArrow.text.x, startArrow.text.y, startArrow.text.w, startArrow.text.h)];
-  const nodeBoxes = nodes.map((n) => boxAround(n.x, n.y, 2 * n.r + 4, 2 * n.r + 4));
-  const slots = Array.from({ length: 41 }, (_, i) => 0.5 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.02);
-  for (const edge of [...loops, ...arrows]) {
-    const lines = labelLines(edge.symbols);
-    const w = Math.max(...lines.map((l) => l.length)) * 9 + 14;
-    const h = lines.length * LINE_HEIGHT + 8;
-    const t = lowestCost(slots, (slot) => {
-      const at = bezier(edge.control, slot);
-      const box = boxAround(at.x, at.y, w, h);
-      const covered = [...taken, ...nodeBoxes].reduce((sum, other) => sum + overlapArea(box, other), 0);
-      return (covered && 1000 + covered) + grid.inside(box, edge) * 5 + Math.abs(slot - 0.5) * 10;
-    });
-    const at = bezier(edge.control, t);
-    edge.label = { x: at.x, y: at.y, w, h, lines };
-    taken.push(boxAround(at.x, at.y, w, h));
-  }
-
+  // Second pass: the first labels were placed before the later arrows existed.
   const edges = [...arrows, ...loops];
+  const boxOfLabel = ({ x, y, w, h }) => boxAround(x, y, w, h);
+  labels.length = 0;
+  labels.push(...edges.map((e) => boxOfLabel(e.label)));
+  edges.forEach((edge, i) => {
+    labels.splice(i, 1); // a label must not count itself as an obstacle
+    edge.label = placeLabel(edge, edge.control).label;
+    labels.splice(i, 0, boxOfLabel(edge.label));
+  });
   const boxes = [
     ...nodes.map((n) => boxAround(n.x, n.y, 2 * n.r + 6, 2 * n.r + 6)),
     ...edges.flatMap((e) => e.points.map((p) => boxAround(p.x, p.y, 16, 16))),
-    ...edges.map((e) => boxAround(e.label.x, e.label.y, e.label.w, e.label.h)),
+    ...edges.map((e) => boxOfLabel(e.label)),
     boxAround(startArrow.from.x, startArrow.from.y, 16, 16),
     boxAround(startArrow.text.x, startArrow.text.y, startArrow.text.w, startArrow.text.h),
   ];
