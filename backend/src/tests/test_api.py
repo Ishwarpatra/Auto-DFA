@@ -161,19 +161,19 @@ class TestGenerateEndpoint:
 class TestAuthentication:
     def test_no_auth_when_api_key_not_set(self, client):
         """When API_KEY env var is not set, auth should be disabled."""
-        with patch("api.API_KEY", None):
+        with patch("web.security.API_KEY", None):
             response = client.post("/generate", json={"prompt": "ends with a"})
             assert response.status_code != 401
 
     def test_auth_required_when_api_key_set(self, client):
         """When API_KEY is set, requests without key should be rejected."""
-        with patch("api.API_KEY", "test-secret-key"):
+        with patch("web.security.API_KEY", "test-secret-key"):
             response = client.post("/generate", json={"prompt": "ends with a"})
             assert response.status_code == 401
 
     def test_valid_api_key_accepted(self, client):
         """Valid API key should be accepted."""
-        with patch("api.API_KEY", "test-secret-key"):
+        with patch("web.security.API_KEY", "test-secret-key"):
             response = client.post(
                 "/generate",
                 json={"prompt": "ends with a"},
@@ -183,7 +183,7 @@ class TestAuthentication:
 
     def test_invalid_api_key_rejected(self, client):
         """Invalid API key should be rejected."""
-        with patch("api.API_KEY", "test-secret-key"):
+        with patch("web.security.API_KEY", "test-secret-key"):
             response = client.post(
                 "/generate",
                 json={"prompt": "ends with a"},

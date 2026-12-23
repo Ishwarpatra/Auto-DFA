@@ -153,8 +153,8 @@ class TestReverseEngineerEndpoint(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
-    @patch("api.VisionAgent")
-    @patch("api.DescriberAgent")
+    @patch("web.routers.reverse.VisionAgent")
+    @patch("web.routers.reverse.DescriberAgent")
     def test_reverse_engineer_endpoint_success(self, mock_desc_cls, mock_vision_cls):
         # Mock VisionAgent
         mock_vision_inst = MagicMock()
