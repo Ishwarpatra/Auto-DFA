@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampView, drawingBlocker, layoutDiagram, listNames, pickLayout, viewBoxFor } from "./diagramLayout.js";
+import { clampView, describeDfa, drawingBlocker, layoutDiagram, listNames, pickLayout, viewBoxFor } from "./diagramLayout.js";
 
 const dfa = (accept, transitions) => {
   const states = Object.keys(transitions);
@@ -160,4 +160,16 @@ test("E04 long state lists in the panel are cut short", () => {
   const many = listNames(Array.from({ length: 5000 }, (_, i) => `q${i}`));
   assert.ok(many.length < 150);
   assert.match(many, /5000 in total/);
+});
+
+test("E07 the spoken description gives every transition", () => {
+  const lines = describeDfa(FIXTURES["contains '01'"]);
+  assert.match(lines[0], /3 states\. Start state q0\. Accept states: q2\./);
+  assert.deepEqual(lines.slice(1), [
+    "From q0: on 0 go to q1; on 1 stay in q0.",
+    "From q1: on 0 stay in q1; on 1 go to q2.",
+    "From q2: on 0, 1 stay in q2.",
+  ]);
+  const none = describeDfa(dfa([], { q0: t("q0", "q0") }));
+  assert.match(none[0], /1 state\. Start state q0\. No accept states\./);
 });

@@ -52,6 +52,22 @@ export function listNames(names) {
   return `${names.slice(0, MAX_NAMES).join(", ")}, … (${names.length} in total)`;
 }
 
+// The diagram in words, one sentence per state, for screen readers.
+export function describeDfa({ states, start_state, accept_states, transitions }) {
+  const count = `${states.length} ${states.length === 1 ? "state" : "states"}`;
+  const accepting = accept_states.length ? `Accept states: ${listNames(accept_states)}.` : "No accept states.";
+  const edges = groupEdges(transitions);
+  return [
+    `${count}. Start state ${start_state}. ${accepting}`,
+    ...states.map((s) => {
+      const moves = edges
+        .filter((e) => e.src === s)
+        .map((e) => `on ${e.symbols.join(", ")} ${e.dest === s ? "stay in" : "go to"} ${e.dest}`);
+      return `From ${s}: ${moves.join("; ") || "no transitions"}.`;
+    }),
+  ];
+}
+
 function placeStates({ states, start_state, transitions }, radius, vertical) {
   // Breadth-first order also orders the states inside a column, which keeps arrows short.
   const rank = new Map([[start_state, 0]]);

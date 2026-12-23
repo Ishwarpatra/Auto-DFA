@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { clampView, layoutDiagram, pickLayout, viewBoxFor } from "../diagramLayout";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { clampView, describeDfa, layoutDiagram, pickLayout, viewBoxFor } from "../diagramLayout";
 
 // Color palette for nodes
 const NODE_COLORS = {
@@ -28,6 +28,7 @@ export default function Diagram({ dfa, panelRef }) {
   const [canvas, setCanvas] = useState(null); // size and covered areas, in pixels
   const [view, setView] = useState(HOME);
   const [isPanning, setIsPanning] = useState(false);
+  const descriptionId = useId();
 
   const layouts = useMemo(() => [layoutDiagram(dfa), layoutDiagram(dfa, { vertical: true })], [dfa]);
   const layout = canvas && pickLayout(...layouts, canvas, canvas.obstacles);
@@ -102,6 +103,7 @@ export default function Diagram({ dfa, panelRef }) {
         viewBox={viewBox ? `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}` : undefined}
         role="img"
         aria-label={`DFA diagram with ${dfa.states.length} states, alphabet: ${dfa.alphabet.join(", ")}`}
+        aria-describedby={descriptionId}
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}
@@ -117,6 +119,11 @@ export default function Diagram({ dfa, panelRef }) {
         </defs>
         {layout && <Drawing dfa={dfa} layout={layout} />}
       </svg>
+
+      {/* The transitions in words, read by screen readers but not shown */}
+      <ul id={descriptionId} className="visually-hidden">
+        {describeDfa(dfa).map((line, i) => <li key={i}>{line}</li>)}
+      </ul>
 
       {/* Zoom Controls Overlay */}
       <div ref={controlsRef} className="zoom-controls" role="toolbar" aria-label="Zoom controls">
