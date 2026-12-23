@@ -8,6 +8,10 @@ export const MAX_FIT_SCALE = 1.3;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
 
+const MAX_STATES = 50;
+const MAX_ARROWS = 150;
+const MAX_NAMES = 20;
+
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 46;
 const MAX_STATE_FONT = 17;
@@ -28,6 +32,24 @@ export function groupEdges(transitions) {
     }
   }
   return [...groups.values()];
+}
+
+// Why a result must not be drawn, or null if it may be. Anything the server did not
+// mark valid is not drawn: students would take a picture to be the right answer.
+export function drawingBlocker({ valid, message, dfa }) {
+  if (valid !== true) return { reason: "invalid", detail: message || "The server gave no reason." };
+  if (dfa.states.length > MAX_STATES || groupEdges(dfa.transitions).length > MAX_ARROWS) {
+    return {
+      reason: "too-large",
+      detail: `This DFA is too large to draw: it has ${dfa.states.length} states. The limit is ${MAX_STATES} states and ${MAX_ARROWS} arrows.`,
+    };
+  }
+  return null;
+}
+
+export function listNames(names) {
+  if (names.length <= MAX_NAMES) return names.join(", ");
+  return `${names.slice(0, MAX_NAMES).join(", ")}, … (${names.length} in total)`;
 }
 
 function placeStates({ states, start_state, transitions }, radius, vertical) {

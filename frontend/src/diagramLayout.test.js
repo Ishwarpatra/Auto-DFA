@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampView, layoutDiagram, pickLayout, viewBoxFor } from "./diagramLayout.js";
+import { clampView, drawingBlocker, layoutDiagram, listNames, pickLayout, viewBoxFor } from "./diagramLayout.js";
 
 const dfa = (accept, transitions) => {
   const states = Object.keys(transitions);
@@ -130,4 +130,34 @@ test("long state names fit inside their circles", () => {
   const long = dfa(["(q0,q1,q2)"], { "(q0,q1,q2)": t("(q0,q1,q2)", "(q0,q1,q2)") });
   const [node] = layoutDiagram(long).nodes;
   assert.ok(node.id.length * node.fontSize * 0.6 <= 2 * node.r);
+});
+
+const GOOD = FIXTURES["divisible by 5"];
+
+test("E03 a DFA that failed validation is not drawn, and the reason is given", () => {
+  const blocker = drawingBlocker({ valid: false, message: "FAIL: '1' -> Got True, Expected False", dfa: GOOD });
+  assert.equal(blocker.reason, "invalid");
+  assert.match(blocker.detail, /Expected False/);
+});
+
+test("E03 a response that does not say it is valid is treated as not valid", () => {
+  assert.equal(drawingBlocker({ dfa: GOOD }).reason, "invalid");
+  assert.equal(drawingBlocker({ valid: true, dfa: GOOD }), null);
+});
+
+test("E04 machines too large to draw are refused", () => {
+  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(50) }), null);
+  assert.equal(drawingBlocker({ valid: true, dfa: divisibleBy(51) }).reason, "too-large");
+  // Few states but too many arrows also counts.
+  const ids = Array.from({ length: 13 }, (_, i) => `q${i}`);
+  const complete = dfa(["q0"], Object.fromEntries(ids.map((s) => [s, Object.fromEntries(ids.map((d, i) => [String(i), d]))])));
+  assert.equal(drawingBlocker({ valid: true, dfa: complete }).reason, "too-large");
+});
+
+test("E04 long state lists in the panel are cut short", () => {
+  assert.equal(listNames(["a", "b"]), "a, b");
+  assert.equal(listNames([]), "");
+  const many = listNames(Array.from({ length: 5000 }, (_, i) => `q${i}`));
+  assert.ok(many.length < 150);
+  assert.match(many, /5000 in total/);
 });

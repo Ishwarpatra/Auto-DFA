@@ -293,6 +293,20 @@
   font-size: 1.5rem;
 }
 
+/* Why a result is not drawn. Narrow enough to stay clear of the properties panel. */
+.canvas-notice {
+  max-width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+}
+
+.canvas-notice-detail {
+  margin-top: 8px;
+  font-family: monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ===== DFA VISUALIZATION ===== */
 /* The SVG fills the frame; its viewBox is computed to fit the diagram into it. */
 .dfa-svg {
@@ -368,6 +382,7 @@
 }
 
 .dfa-info-item {
+  gap: 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -385,6 +400,9 @@
 }
 
 .dfa-info-value {
+  max-width: 180px;
+  overflow-wrap: anywhere;
+  text-align: right;
   font-weight: 600;
   color: var(--text-primary);
 }
