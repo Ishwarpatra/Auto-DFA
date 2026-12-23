@@ -6,10 +6,16 @@ Provides endpoints for DFA generation and health checks.
 
 Security features:
   - Input sanitization (max length, whitespace stripping)
-  - Rate limiting via slowapi (10 req/min on /generate)
+  - Rate limiting via slowapi (10 req/min on /generate), per client address;
+    set TRUSTED_PROXY_IPS when behind a reverse proxy
+  - Request body and field size limits
+  - Slow work runs off the event loop with a time limit (see WorkPool)
   - Optional API key authentication (set API_KEY env var to enable)
 """
 
+import asyncio
+import hmac
+import ipaddress
 import json
 import re
 import base64
@@ -17,14 +23,19 @@ import time
 import traceback
 import logging
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Optional, Dict, List, Any
+from typing import Annotated, Optional, Dict, List, Any
 
 from fastapi import FastAPI, HTTPException, Request, Depends, Security, UploadFile, File
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, field_validator, ValidationError as PydanticValidationError
+from pydantic import (
+    BaseModel, Field, field_validator, model_validator, ValidationError as PydanticValidationError
+)
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -38,10 +49,32 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # --- Rate Limiter ---
-limiter = Limiter(key_func=get_remote_address)
+# Addresses or CIDR ranges of the reverse proxy, comma-separated. Only these may
+# name the client, through X-Real-IP (which nginx overwrites on every request).
+TRUSTED_PROXIES = [
+    ipaddress.ip_network(part.strip())
+    for part in os.environ.get("TRUSTED_PROXY_IPS", "").split(",")
+    if part.strip()
+]
+
+
+def client_address(request: Request) -> str:
+    """The address the rate limit is counted against."""
+    peer = get_remote_address(request)
+    try:
+        if any(ipaddress.ip_address(peer) in network for network in TRUSTED_PROXIES):
+            return str(ipaddress.ip_address(request.headers.get("x-real-ip", "")))
+    except ValueError:
+        pass  # not an IP address: count against the peer
+    return peer
+
+
+limiter = Limiter(key_func=client_address)
 
 # --- API Key Auth (optional) ---
-API_KEY = os.environ.get("API_KEY")  # Set to enable auth; unset = disabled
+# Set API_KEY to enable auth; unset = disabled. A key that is set but blank is a
+# configuration mistake, and every request to a protected endpoint is refused.
+API_KEY = os.environ.get("API_KEY")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -49,7 +82,11 @@ async def verify_api_key(api_key: Optional[str] = Security(api_key_header)):
     """Validate API key if API_KEY env var is set. No-op when unset."""
     if API_KEY is None:
         return  # Auth disabled
-    if api_key != API_KEY:
+    # Constant-time comparison of the two strings. surrogatepass: an environment
+    # value that is not valid text must give a 401, not a crash.
+    if api_key is None or not API_KEY.strip() or not hmac.compare_digest(
+        api_key.encode("utf-8", "surrogatepass"), API_KEY.encode("utf-8", "surrogatepass")
+    ):
         raise HTTPException(
             status_code=401,
             detail={
@@ -88,6 +125,15 @@ async def lifespan(app: FastAPI):
     Uses app.state for proper singleton management instead of global variables.
     """
     # Startup
+    if API_KEY is None:
+        logger.warning(
+            "API_KEY is not set: authentication is OFF and anyone who can reach "
+            "this port can use the API."
+        )
+    elif not API_KEY.strip():
+        logger.warning(
+            "API_KEY is set but blank: every request to a protected endpoint will be refused."
+        )
     logger.info("Initializing DFA Generator System...")
     try:
         app.state.system = DFAGeneratorSystem()
@@ -120,6 +166,87 @@ app = FastAPI(
 # Register rate limiter
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+# --- Request Size Limits ---
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_JSON_BODY_BYTES = 64 * 1024
+# The multipart envelope around the image needs some room of its own.
+MAX_UPLOAD_BODY_BYTES = MAX_IMAGE_SIZE_BYTES + 64 * 1024
+MAX_REPORTED_ERRORS = 5
+
+MAX_ORACLE_PATTERN_LENGTH = 50
+MAX_ORACLE_SYMBOLS = 36
+MAX_ORACLE_TEST_STRINGS = 500
+MAX_ORACLE_STRING_LENGTH = 100
+MAX_ORACLE_EXACT_LENGTH = 1000
+# JSON can spell one character in 12 bytes (a surrogate pair of \uXXXX escapes),
+# so the largest legal oracle request is well over the general limit.
+MAX_ORACLE_BODY_BYTES = (
+    MAX_JSON_BODY_BYTES + 12 * MAX_ORACLE_STRING_LENGTH * MAX_ORACLE_TEST_STRINGS
+)
+
+
+def _too_large_detail(limit: int) -> Dict[str, str]:
+    return {
+        "error": "Request is too large.",
+        "error_type": "PayloadTooLarge",
+        "hint": f"The request body may be at most {limit} bytes."
+    }
+
+
+class BodySizeLimitMiddleware:
+    """
+    Refuse oversized request bodies before they are parsed.
+
+    FastAPI reads the whole body before it runs the API key check, so the
+    limit has to be enforced here. The declared Content-Length is checked
+    first, then the bytes actually received (chunked requests declare none).
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        limit = {
+            "/reverse-engineer": MAX_UPLOAD_BODY_BYTES,
+            "/oracle/verify": MAX_ORACLE_BODY_BYTES,
+        }.get(scope["path"].rstrip("/"), MAX_JSON_BODY_BYTES)
+
+        declared = dict(scope["headers"]).get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > limit:
+            response = JSONResponse({"detail": _too_large_detail(limit)}, status_code=413)
+            return await response(scope, receive, send)
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise HTTPException(status_code=413, detail=_too_large_detail(limit))
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """FastAPI's default 422 echoes the rejected input back; report only what was wrong."""
+    errors = [
+        {"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]}
+        for e in exc.errors()[:MAX_REPORTED_ERRORS]
+    ]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+# Added before CORS so that CORS wraps it and a browser can read the refusal.
+app.add_middleware(BodySizeLimitMiddleware)
 
 
 # --- CORS Configuration ---
@@ -200,6 +327,7 @@ class ReverseEngineerResponse(BaseModel):
     grammar_formatted: Optional[str] = None
     description: Optional[str] = None
     valid: bool = False
+    message: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -221,6 +349,211 @@ def get_system(request: Request) -> DFAGeneratorSystem:
             }
         )
     return request.app.state.system
+
+
+# --- Slow work: off the event loop, time limited, bounded ---
+
+class WorkPool:
+    """
+    Run blocking work on a few threads.
+
+    A request waits at most `timeout` seconds, queueing included. A thread cannot
+    be stopped: work that has started keeps running (and keeps its place in
+    `max_pending`) after its request got a 504. Work still queued is dropped.
+    Once `max_pending` jobs are running or queued, further ones are refused.
+    """
+
+    def __init__(self, workers: int, max_pending: int, timeout: float):
+        self.timeout = timeout
+        self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="api-work")
+        self._slots = threading.BoundedSemaphore(max_pending)
+
+    async def run(self, func, *args):
+        if not self._slots.acquire(blocking=False):
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "The server is busy.",
+                    "error_type": "ServerBusy",
+                    "hint": "Try again in a few seconds."
+                },
+                headers={"Retry-After": "5"}
+            )
+        future = self._executor.submit(func, *args)
+        future.add_done_callback(lambda _: self._slots.release())
+        try:
+            return await asyncio.wait_for(asyncio.wrap_future(future), self.timeout)
+        except asyncio.TimeoutError:
+            logger.warning(f"[API] {func.__name__} exceeded {self.timeout}s")
+
+            def log_late_failure(job):
+                if not job.cancelled() and job.exception() is not None:
+                    logger.error(
+                        f"[API] {func.__name__} failed after its request timed out",
+                        exc_info=job.exception()
+                    )
+
+            future.add_done_callback(log_late_failure)
+            raise HTTPException(
+                status_code=504,
+                detail={
+                    "error": "The request took too long to process.",
+                    "error_type": "Timeout",
+                    "hint": "Try a simpler request."
+                }
+            )
+
+
+compute_pool = WorkPool(workers=4, max_pending=32, timeout=10)
+# Image reading waits on an outside AI service, so it gets its own threads.
+# The time limit stays under nginx's default 60s proxy_read_timeout.
+vision_pool = WorkPool(workers=2, max_pending=6, timeout=55)
+
+
+# Returning a dict or model would make FastAPI serialise it on the event loop, so
+# every worker returns the finished bytes.
+def _json_bytes(data: Any) -> bytes:
+    return json.dumps(
+        data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def _json_response(body: bytes) -> Response:
+    return Response(content=body, media_type="application/json")
+
+
+def _rejected_prompt(e: ValueError, hint: str) -> HTTPException:
+    """core/ raises ValueError, with a message for the user, for a prompt it cannot take."""
+    message = str(e)
+    if isinstance(e, PydanticValidationError):  # also a ValueError, but internal detail
+        logger.error(f"[API] Validation error: {message}")
+        message = "This request could not be turned into a valid automaton."
+    return HTTPException(
+        status_code=400,
+        detail={"error": message, "error_type": "ValidationError", "hint": hint}
+    )
+
+
+def _design(system: DFAGeneratorSystem, prompt: str, request_id: str = "export"):
+    """Turn a prompt into (spec, dfa, timings). Blocking: call through compute_pool."""
+    timings = {}
+
+    # 1. Analyze user prompt into a LogicSpec
+    logger.info(f"[API][{request_id}] Step 1: Analyzing prompt...")
+    t_phase = time.time()
+    try:
+        spec = system.analyst.analyze(prompt)
+    except ValueError as e:
+        # Invalid prompt format
+        raise _rejected_prompt(
+            e, "Check your prompt format. Use patterns like: 'ends with a', 'contains 01', 'divisible by 3'"
+        )
+    timings["analysis_ms"] = round((time.time() - t_phase) * 1000, 1)
+
+    logger.info(f"[API][{request_id}] Analysis complete: {spec.logic_type} -> {spec.target}")
+
+    # 2. Architect the DFA structure
+    logger.info(f"[API][{request_id}] Step 2: Designing DFA...")
+    t_phase = time.time()
+    try:
+        dfa_obj = system.architect.design(spec)
+    except LLMConnectionError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": str(e),
+                "error_type": "ServiceUnavailable",
+                "hint": "Ensure Ollama is running with 'ollama serve'"
+            }
+        )
+    except ValueError as e:
+        # Usually means specification too complex
+        raise _rejected_prompt(
+            e, "Try simplifying your request. Complex compound conditions may exceed resource limits."
+        )
+    timings["architecture_ms"] = round((time.time() - t_phase) * 1000, 1)
+
+    logger.info(f"[API][{request_id}] DFA designed with {len(dfa_obj.states)} states")
+    return spec, dfa_obj, timings
+
+
+def _generate(system: DFAGeneratorSystem, prompt: str, request_id: str, t_start: float):
+    spec, dfa_obj, timings = _design(system, prompt, request_id)
+
+    # 3. Validate against deterministic ground truth
+    logger.info(f"[API][{request_id}] Step 3: Validating DFA...")
+    t_phase = time.time()
+    is_valid, error_msg = system.validator.validate(dfa_obj, spec)
+    timings["validation_ms"] = round((time.time() - t_phase) * 1000, 1)
+
+    total_ms = round((time.time() - t_start) * 1000, 1)
+    logger.info(f"[API][{request_id}] Done in {total_ms}ms (valid={is_valid})")
+
+    return _json_bytes({
+        "valid": is_valid,
+        "message": error_msg if not is_valid else "DFA generated successfully",
+        "dfa": dfa_obj.model_dump(),
+        "spec": spec.model_dump(),
+        "performance": {
+            "total_ms": total_ms,
+            **timings
+        }
+    })
+
+
+def _design_for_export(system: DFAGeneratorSystem, prompt: str):
+    """Like _design, but a DFA the validator rejects is not handed out."""
+    spec, dfa_obj, _ = _design(system, prompt)
+    is_valid, error_msg = system.validator.validate(dfa_obj, spec)
+    if not is_valid:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "The generated automaton failed validation, so it was not exported.",
+                "error_type": "DFAValidationError",
+                "hint": str(error_msg)
+            }
+        )
+    return spec, dfa_obj
+
+
+def _export_json_content(system: DFAGeneratorSystem, prompt: str) -> bytes:
+    spec, dfa_obj = _design_for_export(system, prompt)
+    return json.dumps({
+        "valid": True,
+        "dfa": dfa_obj.model_dump(),
+        "spec": spec.model_dump()
+    }, indent=2).encode("utf-8")
+
+
+def _export_dot_content(system: DFAGeneratorSystem, prompt: str) -> bytes:
+    _, dfa_obj = _design_for_export(system, prompt)
+
+    # Build DOT string
+    dfa_data = dfa_obj.model_dump()
+    lines = ["digraph DFA {", "  rankdir=LR;", "  node [shape=circle];"]
+
+    # Accept states get double circle
+    for state in dfa_data.get("accept_states", []):
+        lines.append(f'  "{state}" [shape=doublecircle];')
+
+    # Start arrow
+    start = dfa_data.get("start_state", "q0")
+    lines.append(f'  __start__ [shape=point];')
+    lines.append(f'  __start__ -> "{start}";')
+
+    # Transitions
+    for src, trans in dfa_data.get("transitions", {}).items():
+        # Group by destination
+        dest_symbols = {}
+        for symbol, dest in trans.items():
+            dest_symbols.setdefault(dest, []).append(symbol)
+        for dest, symbols in dest_symbols.items():
+            label = ",".join(symbols)
+            lines.append(f'  "{src}" -> "{dest}" [label="{label}"];')
+
+    lines.append("}")
+    return "\n".join(lines).encode("utf-8")
 
 
 # --- API Endpoints ---
@@ -263,74 +596,9 @@ async def generate_dfa(request: Request, query: QueryRequest):
     system = get_system(request)
     
     try:
-        timings = {}
-
-        # 1. Analyze user prompt into a LogicSpec
-        logger.info(f"[API][{request_id}] Step 1: Analyzing prompt...")
-        t_phase = time.time()
-        try:
-            spec = system.analyst.analyze(query.prompt)
-        except ValueError as e:
-            # Invalid prompt format
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "error": str(e),
-                    "error_type": "ValidationError",
-                    "hint": "Check your prompt format. Use patterns like: 'ends with a', 'contains 01', 'divisible by 3'"
-                }
-            )
-        timings["analysis_ms"] = round((time.time() - t_phase) * 1000, 1)
-        
-        logger.info(f"[API][{request_id}] Analysis complete: {spec.logic_type} -> {spec.target}")
-        
-        # 2. Architect the DFA structure
-        logger.info(f"[API][{request_id}] Step 2: Designing DFA...")
-        t_phase = time.time()
-        try:
-            dfa_obj = system.architect.design(spec)
-        except LLMConnectionError as e:
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error": str(e),
-                    "error_type": "ServiceUnavailable",
-                    "hint": "Ensure Ollama is running with 'ollama serve'"
-                }
-            )
-        except ValueError as e:
-            # Usually means specification too complex
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "error": str(e),
-                    "error_type": "ValidationError",
-                    "hint": "Try simplifying your request. Complex compound conditions may exceed resource limits."
-                }
-            )
-        timings["architecture_ms"] = round((time.time() - t_phase) * 1000, 1)
-        
-        logger.info(f"[API][{request_id}] DFA designed with {len(dfa_obj.states)} states")
-        
-        # 3. Validate against deterministic ground truth
-        logger.info(f"[API][{request_id}] Step 3: Validating DFA...")
-        t_phase = time.time()
-        is_valid, error_msg = system.validator.validate(dfa_obj, spec)
-        timings["validation_ms"] = round((time.time() - t_phase) * 1000, 1)
-        
-        total_ms = round((time.time() - t_start) * 1000, 1)
-        logger.info(f"[API][{request_id}] Done in {total_ms}ms (valid={is_valid})")
-        
-        return {
-            "valid": is_valid,
-            "message": error_msg if not is_valid else "DFA generated successfully",
-            "dfa": dfa_obj.model_dump(),
-            "spec": spec.model_dump(),
-            "performance": {
-                "total_ms": total_ms,
-                **timings
-            }
-        }
+        return _json_response(
+            await compute_pool.run(_generate, system, query.prompt, request_id, t_start)
+        )
         
     except HTTPException:
         # Re-raise HTTP exceptions as-is
@@ -399,21 +667,14 @@ async def export_json(request: Request, query: QueryRequest):
     """
     system = get_system(request)
     try:
-        spec = system.analyst.analyze(query.prompt)
-        dfa_obj = system.architect.design(spec)
-        is_valid, error_msg = system.validator.validate(dfa_obj, spec)
-
-        content = json.dumps({
-            "valid": is_valid,
-            "dfa": dfa_obj.model_dump(),
-            "spec": spec.model_dump()
-        }, indent=2)
-
+        content = await compute_pool.run(_export_json_content, system, query.prompt)
         return Response(
             content=content,
             media_type="application/json",
             headers={"Content-Disposition": "attachment; filename=dfa_export.json"}
         )
+    except HTTPException:
+        raise
     except LLMConnectionError as e:
         raise HTTPException(status_code=503, detail={"error": str(e), "error_type": "ServiceUnavailable"})
     except Exception as e:
@@ -429,40 +690,14 @@ async def export_dot(request: Request, query: QueryRequest):
     """
     system = get_system(request)
     try:
-        spec = system.analyst.analyze(query.prompt)
-        dfa_obj = system.architect.design(spec)
-
-        # Build DOT string
-        dfa_data = dfa_obj.model_dump()
-        lines = ["digraph DFA {", "  rankdir=LR;", "  node [shape=circle];"]
-
-        # Accept states get double circle
-        for state in dfa_data.get("accept_states", []):
-            lines.append(f'  "{state}" [shape=doublecircle];')
-
-        # Start arrow
-        start = dfa_data.get("start_state", "q0")
-        lines.append(f'  __start__ [shape=point];')
-        lines.append(f'  __start__ -> "{start}";')
-
-        # Transitions
-        for src, trans in dfa_data.get("transitions", {}).items():
-            # Group by destination
-            dest_symbols = {}
-            for symbol, dest in trans.items():
-                dest_symbols.setdefault(dest, []).append(symbol)
-            for dest, symbols in dest_symbols.items():
-                label = ",".join(symbols)
-                lines.append(f'  "{src}" -> "{dest}" [label="{label}"];')
-
-        lines.append("}")
-        dot_content = "\n".join(lines)
-
+        dot_content = await compute_pool.run(_export_dot_content, system, query.prompt)
         return Response(
             content=dot_content,
             media_type="text/vnd.graphviz",
             headers={"Content-Disposition": "attachment; filename=dfa_export.dot"}
         )
+    except HTTPException:
+        raise
     except LLMConnectionError as e:
         raise HTTPException(status_code=503, detail={"error": str(e), "error_type": "ServiceUnavailable"})
     except Exception as e:
@@ -471,7 +706,32 @@ async def export_dot(request: Request, query: QueryRequest):
 
 
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
-MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def _read_diagram(base64_img: str) -> bytes:
+    """The three phases of /reverse-engineer. Blocking: call through vision_pool."""
+    # Step 1: VisionAgent perception
+    vision_agent = VisionAgent()
+    dfa_obj = vision_agent.process_image(base64_img)
+
+    # Step 2: GrammarBuilder mathematical formalization
+    grammar = GrammarBuilder.build_from_dfa(dfa_obj)
+    grammar_formatted = GrammarBuilder.format_grammar(grammar)
+
+    # Step 3: DescriberAgent translation
+    describer_agent = DescriberAgent()
+    description = describer_agent.describe(dfa_obj, grammar)
+
+    return ReverseEngineerResponse(
+        success=True,
+        dfa=dfa_obj.model_dump(),
+        grammar=grammar,
+        grammar_formatted=grammar_formatted,
+        description=description,
+        # A well-formed machine is not necessarily the one in the picture.
+        valid=False,
+        message="The structure was checked, but the automaton was not compared with the image."
+    ).model_dump_json().encode("utf-8")
 
 
 @app.post("/reverse-engineer", response_model=ReverseEngineerResponse, dependencies=[Depends(verify_api_key)])
@@ -519,26 +779,7 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
         # Convert to base64
         base64_img = base64.b64encode(file_bytes).decode("utf-8")
 
-        # Step 1: VisionAgent perception
-        vision_agent = VisionAgent()
-        dfa_obj = vision_agent.process_image(base64_img)
-
-        # Step 2: GrammarBuilder mathematical formalization
-        grammar = GrammarBuilder.build_from_dfa(dfa_obj)
-        grammar_formatted = GrammarBuilder.format_grammar(grammar)
-
-        # Step 3: DescriberAgent translation
-        describer_agent = DescriberAgent()
-        description = describer_agent.describe(dfa_obj, grammar)
-
-        return ReverseEngineerResponse(
-            success=True,
-            dfa=dfa_obj.model_dump(),
-            grammar=grammar,
-            grammar_formatted=grammar_formatted,
-            description=description,
-            valid=True
-        )
+        return _json_response(await vision_pool.run(_read_diagram, base64_img))
 
     except HTTPException:
         raise
@@ -582,10 +823,14 @@ async def root():
 
 class OracleRequest(BaseModel):
     """Request model for oracle verification."""
-    op_type: str
-    pattern: str
-    alphabet: list[str] = ["0", "1"]
-    test_strings: list[str] = []
+    op_type: str = Field(max_length=32)
+    pattern: str = Field(max_length=MAX_ORACLE_PATTERN_LENGTH)
+    alphabet: List[Annotated[str, Field(min_length=1, max_length=1)]] = Field(
+        default=["0", "1"], min_length=1, max_length=MAX_ORACLE_SYMBOLS
+    )
+    test_strings: List[Annotated[str, Field(max_length=MAX_ORACLE_STRING_LENGTH)]] = Field(
+        default=[], max_length=MAX_ORACLE_TEST_STRINGS
+    )
 
     @field_validator("op_type")
     @classmethod
@@ -599,8 +844,20 @@ class OracleRequest(BaseModel):
             raise ValueError(f"Invalid op_type: {v}. Allowed: {sorted(allowed)}")
         return v.upper()
 
+    @model_validator(mode="after")
+    def limit_exact_length(self):
+        # The oracle builds example strings this long, so the number is a size too.
+        if self.op_type == "EXACT_LENGTH":
+            try:
+                length = int(self.pattern)
+            except ValueError:
+                return self  # not a number: the oracle matches nothing
+            if abs(length) > MAX_ORACLE_EXACT_LENGTH:
+                raise ValueError(f"EXACT_LENGTH may be at most {MAX_ORACLE_EXACT_LENGTH}.")
+        return self
 
-@app.post("/oracle/verify")
+
+@app.post("/oracle/verify", dependencies=[Depends(verify_api_key)])
 @limiter.limit("30/minute")
 async def oracle_verify(request: Request, body: OracleRequest):
     """
@@ -611,6 +868,10 @@ async def oracle_verify(request: Request, body: OracleRequest):
 
     Use this for production runtime monitoring and DFA correctness assertions.
     """
+    return _json_response(await compute_pool.run(_verify_with_oracle, body))
+
+
+def _verify_with_oracle(body: OracleRequest) -> bytes:
     from core.oracle import check_condition, get_oracle_strings
 
     # Classify provided test strings
@@ -624,14 +885,14 @@ async def oracle_verify(request: Request, body: OracleRequest):
         body.op_type, body.pattern, body.alphabet
     )
 
-    return {
+    return _json_bytes({
         "op_type": body.op_type,
         "pattern": body.pattern,
         "alphabet": body.alphabet,
         "test_results": results,
         "oracle_accept_examples": accept_examples,
         "oracle_reject_examples": reject_examples,
-    }
+    })
 
 
 if __name__ == "__main__":
