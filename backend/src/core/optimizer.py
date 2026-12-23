@@ -177,59 +177,39 @@ class DFAOptimizer:
             self._log("WARNING: No useful states found. Keeping reachable states.")
             useful_states = self.find_reachable_states(dfa)
         
-        # Step 2: Identify dead states that are actually used
-        dead_state_needed = False
+        # Step 2: A dead state is needed if a useful state has a transition that
+        # leaves the useful set, or has no transition at all for some symbol.
+        # Its name must not collide with a state that is being kept.
         dead_state_name = "q_dead"
-        
-        # Check if any useful state transitions to a non-useful state
-        for state in useful_states:
-            if state in dfa.transitions:
-                for symbol, dest in dfa.transitions[state].items():
-                    if dest not in useful_states:
-                        dead_state_needed = True
-                        break
-            if dead_state_needed:
-                break
-        
+        while dead_state_name in useful_states:
+            dead_state_name += "_"
+        dead_state_needed = keep_completeness and any(
+            dfa.transitions.get(state, {}).get(symbol) not in useful_states
+            for state in useful_states
+            for symbol in dfa.alphabet
+        )
+
         # Step 3: Build the final state set
         final_states: Set[str] = useful_states.copy()
-        
-        if keep_completeness and dead_state_needed:
+        if dead_state_needed:
             final_states.add(dead_state_name)
             self._log(f"Keeping dead state '{dead_state_name}' for completeness")
-        
-        # Step 4: Build cleaned transitions - ensure completeness
+
+        # Step 4: Build cleaned transitions. A missing transition rejects, so it
+        # goes to the dead state, or stays missing when completeness is not kept.
         cleaned_transitions: Dict[str, Dict[str, str]] = {}
-        
         for state in final_states:
             cleaned_transitions[state] = {}
-            
-            if state == dead_state_name:
-                # Dead state loops to itself for all symbols
-                for symbol in dfa.alphabet:
+            for symbol in dfa.alphabet:
+                if dead_state_needed and state == dead_state_name:
                     cleaned_transitions[state][symbol] = state
-            elif state in dfa.transitions:
-                for symbol in dfa.alphabet:
-                    if symbol in dfa.transitions[state]:
-                        dest = dfa.transitions[state][symbol]
-                        if dest in final_states:
-                            cleaned_transitions[state][symbol] = dest
-                        elif keep_completeness:
-                            # Redirect to dead state
-                            cleaned_transitions[state][symbol] = dead_state_name
-                        else:
-                            # Leave pointing to self (fallback for incomplete DFA)
-                            cleaned_transitions[state][symbol] = state
-                    elif keep_completeness:
-                        # Missing transition - route to dead state or self
-                        cleaned_transitions[state][symbol] = dead_state_name if dead_state_needed else state
-                    else:
-                        cleaned_transitions[state][symbol] = state
-            else:
-                # State has no transitions defined - create self-loops
-                for symbol in dfa.alphabet:
-                    cleaned_transitions[state][symbol] = dead_state_name if (keep_completeness and dead_state_needed) else state
-        
+                    continue
+                dest = dfa.transitions.get(state, {}).get(symbol)
+                if dest in useful_states:
+                    cleaned_transitions[state][symbol] = dest
+                elif dead_state_needed:
+                    cleaned_transitions[state][symbol] = dead_state_name
+
         # Step 5: Filter accept states
         cleaned_accept = [s for s in dfa.accept_states if s in final_states]
         
