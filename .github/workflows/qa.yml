@@ -246,6 +246,7 @@ jobs:
             --input qa_tests.csv \
             --output qa_results.csv \
             --save-failures \
+            --no-color \
             2>&1 | tee qa_output.log
 
       # A gate that cannot fail is worse than none: give it one wrong expectation.
