@@ -24,7 +24,8 @@ check() { # description, command...
 in_backend() { docker compose --project-directory "$REPO" exec -T backend "$@"; }
 REPO=${REPO:-$OLDPWD}
 
-status() { curl -s -o body -w '%{http_code}' --max-time 30 "$@"; }
+# The old body is emptied first, so that a failed request cannot be judged by an earlier answer.
+status() { : >body; curl -s -o body -w '%{http_code}' --max-time 30 "$@"; }
 
 check "web page is served" test "$(status $WEB/)" = 200
 check "nginx proxies /health" test "$(status $WEB/health)" = 200
@@ -38,8 +39,15 @@ check "POST /generate returns a valid DFA" grep -q '"valid":true' body
 # Proves the pattern config is in the image: without it the prompt cannot be parsed.
 check "the prompt was understood as ENDS_WITH" grep -q '"logic_type":"ENDS_WITH"' body
 
-check "backend does not run as root" test "$(in_backend id -u | tr -d '\r')" != 0
-check "no tests in the backend image" in_backend sh -c '! find /app -name "test_*.py" | grep -q .'
+# A command that fails must fail its check: empty output on its own proves nothing.
+not_root() {
+    local uid
+    uid=$(in_backend id -u) || return 1
+    uid=${uid%$'\r'}
+    [[ $uid =~ ^[0-9]+$ ]] && [ "$uid" != 0 ]
+}
+check "backend does not run as root" not_root
+check "no tests in the backend image" in_backend sh -c 'found=$(find /app -name "test_*.py") && test -z "$found"'
 check "vision provider libraries are installed" in_backend python -c 'import google.generativeai, openai'
 
 # Uploads: nginx must pass anything the API accepts, and the API's own limit must be the one that applies.

@@ -115,6 +115,8 @@ toc_aiagent/
 
 ### 1. Backend Setup
 
+Needs **Python 3.12 or later**: the pinned packages do not install on 3.11 or older. 3.12 and 3.13 are tested; CI and the Docker image use 3.12.
+
 ```bash
 cd backend/src
 python -m venv venv
