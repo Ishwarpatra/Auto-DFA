@@ -10,6 +10,7 @@ Security features:
   - Optional API key authentication (set API_KEY env var to enable)
 """
 
+import hmac
 import json
 import re
 import base64
@@ -52,7 +53,8 @@ async def verify_api_key(api_key: Optional[str] = Security(api_key_header)):
     """Validate API key if API_KEY env var is set. No-op when unset."""
     if API_KEY is None:
         return  # Auth disabled
-    if api_key != API_KEY:
+    # Constant-time comparison. Header text is latin-1, which gives back the raw bytes.
+    if api_key is None or not hmac.compare_digest(api_key.encode("latin-1"), API_KEY.encode("utf-8")):
         raise HTTPException(
             status_code=401,
             detail={

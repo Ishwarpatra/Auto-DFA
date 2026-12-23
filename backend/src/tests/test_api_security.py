@@ -176,3 +176,25 @@ class TestBodySizeLimit:
         )
         assert response.status_code == 413
         assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+# ---------------------------------------------------------------------------
+# B07: constant-time key comparison
+# ---------------------------------------------------------------------------
+
+class TestKeyComparison:
+    def test_key_is_compared_in_constant_time(self, client):
+        with patch("api.API_KEY", KEY), \
+                patch("hmac.compare_digest", return_value=False) as compare:
+            response = client.post("/generate", json={"prompt": "ends with 1"}, headers=AUTH)
+        compare.assert_called_once_with(KEY.encode(), KEY.encode())
+        assert response.status_code == 401
+
+    def test_non_ascii_header_is_refused_not_crashed(self, client):
+        with patch("api.API_KEY", KEY):
+            response = client.post(
+                "/generate",
+                json={"prompt": "ends with 1"},
+                headers={"X-API-Key": "cl\u00e9".encode("latin-1")},
+            )
+        assert response.status_code == 401
