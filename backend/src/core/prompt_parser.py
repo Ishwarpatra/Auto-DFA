@@ -763,10 +763,11 @@ def _check_follow_ons(atoms: List[Atom], operator: str) -> None:
             # "starts with 1 or at least two 0s" may mean "starts with at least two 0s"
             if atom.own_subject or not any(kind in ("STARTS", "ENDS", "BARE_START", "BARE_END") for kind in before):
                 continue
-            # "ends with 0 but not with two consecutive 0s" may only mean "does not end with 00"
-            run_after_not_with = atom.kind == "CONSECUTIVE" and atom.leading_not and atom.verb == "with"
-            if not run_after_not_with and (
-                    atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND"))):
+            # "ends with 0 but not with two 0s" may only mean "does not end with 00"
+            if atom.leading_not and atom.verb == "with":
+                _fail("\"not with\" may mean \"does not end with\" or \"does not contain\". Say which, for example "
+                      "\"... but does not have two consecutive 0s\".")
+            if atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND")):
                 continue
             # "and an even number of 0s" is no beginning or ending; "two 0s in a row" can be one
             bounded = atom.kind == "COUNT" and atom.cmp in ("at least", "at most", "more than", "fewer than")

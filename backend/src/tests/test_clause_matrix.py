@@ -324,6 +324,13 @@ ZEROS_EVEN = count("0", lambda n: n % 2 == 0)
     "starts with 1 but not with consecutive 1s",
     "strings that end with 1 but never with two 1s in a row",
     "strings that start and end with 0 but not with two consecutive 0s",
+    "ends with 0 but not with at least two 0s",
+    "ends with 0 and not with at most two 0s",
+    "ends with 0 but not with exactly two 0s",
+    "starts with 1 but not with more than one 1",
+    "ends with 0 but not with an even number of 0s",
+    "starts with 1 but never with two or more 1s",
+    "strings that start and end with 0 but not with at least two 0s",
     # a run, unlike a parity or a bound, can be a beginning or an ending
     "starts with 1 and two consecutive 0s",
     "starts with 1 and at least two consecutive 0s",
@@ -347,6 +354,9 @@ def test_fourth_review_prompts_are_refused(prompt):
 @pytest.mark.parametrize("prompt,predicate", [
     ("starts with 1 and with no consecutive 1s", lambda s: s.startswith("1") and "11" not in s),
     ("ends with 0 but with no two consecutive 0s", lambda s: s.endswith("0") and "00" not in s),
+    ("ends with 0 but without two consecutive 0s", lambda s: s.endswith("0") and "00" not in s),
+    ("ends with 0 but does not have at least two 0s", lambda s: s.endswith("0") and s.count("0") < 2),
+    ("starts with 1 but does not contain two consecutive 0s", lambda s: s.startswith("1") and "00" not in s),
     ("starts with 1 and an even number of 0s", lambda s: s.startswith("1") and ZEROS_EVEN(s)),
     ("strings ending with 1 and an even number of 0s", lambda s: s.endswith("1") and ZEROS_EVEN(s)),
     ("starts with 1 and an odd number of 0s", lambda s: s.startswith("1") and s.count("0") % 2 == 1),
