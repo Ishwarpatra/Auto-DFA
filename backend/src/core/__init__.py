@@ -29,7 +29,7 @@ from .pattern_parser import (
 )
 
 from .grammar import GrammarBuilder
-from .agents import VisionAgent, DescriberAgent
+from .vision import VisionAgent, DescriberAgent
 
 __all__ = [
     # Oracle

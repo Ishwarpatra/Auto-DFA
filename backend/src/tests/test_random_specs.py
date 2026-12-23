@@ -11,7 +11,7 @@ import random
 import pytest
 
 import reference
-from core.agents import ArchitectAgent
+from core.architect import ArchitectAgent
 from core.limits import PromptError
 from core.models import DFA, LogicSpec
 from core.validator import DeterministicValidator

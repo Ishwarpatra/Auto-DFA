@@ -5,7 +5,8 @@ import sys
 sys.path.insert(0, '../src')
 
 from core.models import LogicSpec, DFA
-from core.agents import ArchitectAgent, AnalystAgent
+from core.architect import ArchitectAgent
+from core.analyst import AnalystAgent
 
 # Test case: use command line arg if provided, else default
 prompt = sys.argv[1] if len(sys.argv) > 1 else "doesn't contain '1'"

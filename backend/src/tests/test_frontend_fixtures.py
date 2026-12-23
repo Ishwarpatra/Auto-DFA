@@ -42,7 +42,8 @@ PROMPTS = [
 
 def current():
     """What the backend answers for each prompt, as /generate would send it."""
-    from core.agents import AnalystAgent, ArchitectAgent
+    from core.analyst import AnalystAgent
+    from core.architect import ArchitectAgent
     from core.validator import DeterministicValidator
 
     analyst = AnalystAgent(model_name="test")

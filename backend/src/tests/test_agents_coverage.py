@@ -2,7 +2,8 @@ import json
 import os
 from unittest.mock import patch, MagicMock
 import pytest
-from core.agents import ArchitectAgent, VisionAgent, DescriberAgent
+from core.architect import ArchitectAgent
+from core.vision import VisionAgent, DescriberAgent
 from core.models import DFA, LogicSpec
 from core.product import ProductConstructionEngine
 

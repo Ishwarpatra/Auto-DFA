@@ -10,7 +10,7 @@ import itertools
 
 import pytest
 
-from core.agents import AnalystAgent
+from core.analyst import AnalystAgent
 from core.validator import DeterministicValidator
 
 validator = DeterministicValidator()

@@ -1,17 +1,26 @@
 """
-Additional tests for agents.py DFA builder functions.
+Additional tests for the DFA builder functions.
 Targets specific missing lines to push coverage higher.
 """
 import pytest
 from unittest.mock import patch, Mock
 
-from core.agents import (
-    build_starts_with_dfa, build_substring_dfa,
-    build_no_consecutive_dfa, build_exact_length_dfa, build_min_length_dfa,
-    build_max_length_dfa, build_length_mod_k_dfa, build_count_mod_k_dfa,
-    build_divisible_by_dfa, build_product_even_dfa, build_min_count_dfa,
-    build_max_count_dfa, AnalystAgent, ArchitectAgent
+from core.dfa_builders import (
+    build_starts_with_dfa,
+    build_substring_dfa,
+    build_no_consecutive_dfa,
+    build_exact_length_dfa,
+    build_min_length_dfa,
+    build_max_length_dfa,
+    build_length_mod_k_dfa,
+    build_count_mod_k_dfa,
+    build_divisible_by_dfa,
+    build_product_even_dfa,
+    build_min_count_dfa,
+    build_max_count_dfa,
 )
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.models import LogicSpec, DFA
 from core.product import ProductConstructionEngine
 

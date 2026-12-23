@@ -4,7 +4,8 @@ from core.product import ProductConstructionEngine
 from core.models import DFA, LogicSpec
 from main import DFAGeneratorSystem
 from core.validator import DeterministicValidator
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 
 agent = AnalystAgent("test")
 
@@ -35,7 +36,7 @@ def test_prompt4():
 
 import json
 
-from core.agents import AnalystAgent
+from core.analyst import AnalystAgent
 
 
 def test_composite_starts_with_a_and_ends_with_b():

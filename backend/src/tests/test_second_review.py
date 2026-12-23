@@ -15,7 +15,8 @@ from unittest.mock import patch
 import pytest
 
 from core import oracle
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.oracle import get_oracle_strings
 from core.validator import DeterministicValidator
 
@@ -383,8 +384,8 @@ def test_a_run_of_mostly_refusals_fails(tmp_path):
 def test_a_builder_error_is_not_counted_as_a_refusal(tmp_path):
     tests = tmp_path / "tests.csv"
     tests.write_text(HEADER + ANSWERABLE, encoding="utf-8")
-    script = ("import sys; from unittest.mock import patch; import batch_verify; from core import agents\n"
-              "boom = patch.object(agents.ArchitectAgent, 'design', side_effect=ValueError('boom'))\n"
+    script = ("import sys; from unittest.mock import patch; import batch_verify; from core import architect\n"
+              "boom = patch.object(architect.ArchitectAgent, 'design', side_effect=ValueError('boom'))\n"
               "with boom:\n"
               "    result = batch_verify._worker_run_test((0, {'prompt': \"contains '11'\"}))\n"
               "print('STATUS', result['status'])")

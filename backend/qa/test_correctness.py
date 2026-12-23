@@ -3,7 +3,8 @@ import sys
 import os
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
 
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.models import LogicSpec
 
 def test_correctness():

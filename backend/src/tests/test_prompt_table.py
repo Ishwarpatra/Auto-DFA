@@ -13,7 +13,8 @@ wordings here are ones they do not use.
 import pytest
 
 import reference
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.limits import PromptError
 
 analyst = AnalystAgent(model_name="test")

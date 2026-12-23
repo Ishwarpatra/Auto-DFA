@@ -6,7 +6,8 @@ import logging
 
 from core.validator import DeterministicValidator
 from core.repair import DFARepairEngine, LLMConnectionError
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.models import DFA
 
 # Configure logging

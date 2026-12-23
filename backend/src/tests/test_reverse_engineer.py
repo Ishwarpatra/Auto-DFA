@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from core.models import DFA
 from core.validator import DeterministicValidator
 from core.grammar import GrammarBuilder
-from core.agents import VisionAgent, DescriberAgent
+from core.vision import VisionAgent, DescriberAgent
 from core.providers import VisionProvider
 from api import app
 

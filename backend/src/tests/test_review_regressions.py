@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.models import DFA, LogicSpec
 from core.optimizer import cleanup_dfa
 from core.validator import DeterministicValidator

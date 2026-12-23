@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from core import agents
-from core.agents import AnalystAgent, ArchitectAgent
+from core import architect as architect_module
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.limits import PromptError
 from core.models import DFA, LogicSpec
 from core.validator import DeterministicValidator
@@ -209,13 +210,13 @@ def test_too_many_conditions_are_refused():
 # ---------------------------------------------------------------------------
 
 def test_failed_build_raises(architect):
-    with patch.object(agents, "build_exact_length_dfa", side_effect=ValueError("cap reached")):
+    with patch.object(architect_module, "build_exact_length_dfa", side_effect=ValueError("cap reached")):
         with pytest.raises(ValueError, match="cap reached"):
             architect.design(LogicSpec(logic_type="EXACT_LENGTH", target="3"))
 
 
 def test_unexpected_builder_error_propagates(architect):
-    with patch.object(agents, "build_exact_length_dfa", side_effect=RuntimeError("boom")):
+    with patch.object(architect_module, "build_exact_length_dfa", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError, match="boom"):
             architect.design(LogicSpec(logic_type="EXACT_LENGTH", target="3"))
 

@@ -39,7 +39,7 @@ class ProductConstructionEngine:
         block = {s: 0 if s in accept_set else 1 for s in relevant_states}
         count = len(set(block.values()))
         while True:
-            ids = {}
+            ids: Dict[tuple, int] = {}
             refined = {}
             for s in sorted(relevant_states, key=lambda s: block[s]):
                 signature = (block[s], tuple(block[dfa.transitions[s][c]] for c in dfa.alphabet))
@@ -49,7 +49,7 @@ class ProductConstructionEngine:
                 break
             count = len(ids)
 
-        partitions = [[] for _ in range(count)]
+        partitions: List[List[str]] = [[] for _ in range(count)]
         for s in relevant_states:
             partitions[block[s]].append(s)
 
@@ -93,7 +93,7 @@ class ProductConstructionEngine:
         names = {start_node: f"{start_node[0]}|{start_node[1]}"}
         taken = set(names.values())
         queue = [start_node]
-        new_transitions = {}
+        new_transitions: Dict[str, Dict[str, str]] = {}
         new_accept_states = []
 
         while queue:
@@ -173,7 +173,7 @@ class ProductConstructionEngine:
         print(f"   -> [Complete] Added trap state for {sum(1 for s in new_states for sym in dfa.alphabet if new_transitions[s][sym] == trap_state)} missing transitions")
         
         return DFA(
-            reasoning=dfa.reasoning + " (completed)",
+            reasoning=dfa.reasoning + " (completed)",  # type: ignore[operator]  # reasoning is "" unless given
             states=sorted(new_states),
             alphabet=dfa.alphabet,
             transitions=new_transitions,

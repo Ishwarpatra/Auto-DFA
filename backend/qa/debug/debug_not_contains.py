@@ -5,7 +5,8 @@ import sys
 sys.path.insert(0, '../src')
 
 from core.models import LogicSpec, DFA
-from core.agents import ArchitectAgent, build_substring_dfa
+from core.architect import ArchitectAgent
+from core.dfa_builders import build_substring_dfa
 
 # Test case: "doesn't contain '1'"
 pattern = "1"

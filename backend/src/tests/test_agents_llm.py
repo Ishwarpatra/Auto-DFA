@@ -1,14 +1,12 @@
 """
-Tests for the analyst, the architect's refusals and the size helpers in agents.py.
+Tests for the analyst, the architect's refusals and the size helpers.
 """
 import pytest
 import json
 from unittest.mock import patch, MagicMock
 
-from core.agents import (
-    AnalystAgent, ArchitectAgent, flatten_children,
-    estimate_states_for_spec
-)
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent, flatten_children, estimate_states_for_spec
 from core.models import LogicSpec
 
 
@@ -63,7 +61,7 @@ class TestAnalystAgentParsing:
 # ============== Helper Function Tests ==============
 
 class TestAgentHelperFunctions:
-    """Tests for helper functions in agents.py."""
+    """Tests for the architect's helper functions."""
 
     def test_flatten_children_no_children(self):
         """Test flatten_children with no children returns empty list."""

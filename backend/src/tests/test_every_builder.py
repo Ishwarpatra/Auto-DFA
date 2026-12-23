@@ -11,7 +11,7 @@ from collections import deque
 import pytest
 
 import reference
-from core.agents import ArchitectAgent
+from core.architect import ArchitectAgent
 from core.models import LogicSpec
 
 

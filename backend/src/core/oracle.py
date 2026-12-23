@@ -6,7 +6,7 @@ Separated from test generation to enable reuse in production.
 
 import random
 import itertools
-from typing import List, Tuple, Dict, Any
+from typing import List, Tuple, Dict, Any, Optional
 import string
 
 
@@ -55,7 +55,7 @@ def check_condition(s: str, op_type: str, pattern: str, alphabet: List[str]) -> 
     return False
 
 
-def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -> Tuple[List[str], List[str]]:
+def get_oracle_strings(op_type: str, pattern: str, alphabet: Optional[List[str]] = None) -> Tuple[List[str], List[str]]:
     """
     Generate authoritative oracle strings for a given operation.
     Uses constructive generation followed by randomized verification to guarantee truth.
