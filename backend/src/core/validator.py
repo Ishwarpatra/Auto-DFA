@@ -213,9 +213,9 @@ class DeterministicValidator:
 
         # Recursive
         if lt == "AND":
-            return self.get_truth(s, spec.children[0], debug) and self.get_truth(s, spec.children[1], debug)
+            return all(self.get_truth(s, child, debug) for child in spec.children)
         if lt == "OR":
-            return self.get_truth(s, spec.children[0], debug) or self.get_truth(s, spec.children[1], debug)
+            return any(self.get_truth(s, child, debug) for child in spec.children)
         if lt == "NOT":
             return not self.get_truth(s, spec.children[0], debug)
 

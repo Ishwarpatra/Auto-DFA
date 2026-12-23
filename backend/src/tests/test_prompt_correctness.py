@@ -89,6 +89,8 @@ PROMPTS = [
     ("contains 00 or 11", "01", lambda s: "00" in s or "11" in s, 0),
     ("starts with 1 or a 0", "01", lambda s: s != "", 0),
     ("even number of 0s and odd number of 1s", "01", lambda s: zeros(s) % 2 == 0 and ones(s) % 2 == 1, 0),
+    # the textbook reading, "each of them"; this wording was refused at first
+    ("even number of 0s and 1s", "01", lambda s: zeros(s) % 2 == 0 and ones(s) % 2 == 0, 0),
     ("does not start with 0 and ends with 1", "01", lambda s: not s.startswith("0") and s.endswith("1"), 0),
     ("length at least 2 and at most 4", "01", lambda s: 2 <= len(s) <= 4, 0),
     ("length greater than or equal to 2 and less than or equal to 4", "01", lambda s: 2 <= len(s) <= 4, 0),
@@ -141,7 +143,7 @@ REFUSED = [
     "strings of length 1000000", "divisible by 200000", "at least 99999999999999999999 ones",
     # ambiguous
     "does not contain 00 or 11", "strings that don't start with a and contain b", "no 'a' and 'b'",
-    "starts with 0 and ends with 1 or has length 3", "even number of 0s and 1s", "contains two 1s",
+    "starts with 0 and ends with 1 or has length 3", "contains two 1s",
     "exactly 5", "not without 1", "starts with 0 and 1", "contains zero or one 1s",
     # words that would otherwise be dropped
     "starts with vowel", "ends with 1 only", "contains only 1s", "contains b or only a",

@@ -134,6 +134,40 @@ def flatten_children(spec: LogicSpec) -> List[LogicSpec]:
     return result
 
 
+def _counter_of(spec: LogicSpec) -> Optional[str]:
+    """
+    The single quantity a condition counts ("LENGTH", or one symbol), if it is
+    only a matter of bounds on that quantity.
+    """
+    if spec.logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
+        return "LENGTH"
+    if spec.logic_type in ("MIN_COUNT", "MAX_COUNT"):
+        return "COUNT " + (spec.target or "").split(":")[0]
+    counters = {_counter_of(child) for child in spec.children}
+    return counters.pop() if len(counters) == 1 else None
+
+
+def _product_estimate(specs: List[LogicSpec]) -> int:
+    """
+    States needed to combine the conditions. Several bounds on one quantity share
+    one counter, so they cost as much as the largest of them, not their product.
+    """
+    counters: Dict[str, int] = {}
+    total = 1
+    for spec in specs:
+        size = max(1, estimate_states_for_spec(spec))
+        counter = _counter_of(spec)
+        if counter:
+            counters[counter] = max(size, counters.get(counter, 1))
+        else:
+            total *= size
+        if total > 1_000_000:
+            return total
+    for size in counters.values():
+        total *= size
+    return total
+
+
 def estimate_states_for_spec(spec: LogicSpec) -> int:
     """
     Heuristic estimator of states required for atomic specs.
@@ -142,12 +176,7 @@ def estimate_states_for_spec(spec: LogicSpec) -> int:
     lt = getattr(spec, "logic_type", "")
     t = getattr(spec, "target", "")
     if lt in ("AND", "OR"):
-        total = 1
-        for c in spec.children:
-            total *= max(1, estimate_states_for_spec(c))
-            if total > 1_000_000:
-                return total
-        return total
+        return _product_estimate(spec.children)
     if lt == "NOT":
         return max(2, estimate_states_for_spec(spec.children[0]) if spec.children else 2)
     if lt in ("STARTS_WITH", "NOT_STARTS_WITH", "ENDS_WITH", "NOT_ENDS_WITH", "CONTAINS", "NOT_CONTAINS"):
@@ -771,23 +800,21 @@ class ArchitectAgent(BaseAgent):
             flat = flatten_children(spec)
 
             # Estimate growth
-            estimated = 1
-            for c in flat:
-                estimated *= max(1, estimate_states_for_spec(c))
-                if estimated > self.max_product_states:
-                    raise ValueError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
-                if estimated * len(full_alphabet) > MAX_PRODUCT_CELLS:
-                    raise ValueError(f"Product size estimate too large: {estimated} states over "
-                                     f"{len(full_alphabet)} symbols. Use fewer conditions or smaller numbers.")
+            estimated = _product_estimate(flat)
+            if estimated > self.max_product_states:
+                raise ValueError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
+            if estimated * len(full_alphabet) > MAX_PRODUCT_CELLS:
+                raise ValueError(f"Product size estimate too large: {estimated} states over "
+                                 f"{len(full_alphabet)} symbols. Use fewer conditions or smaller numbers.")
 
             # Build DFAs for children, combining small first (optimization)
             child_dfas = sorted((self.design(c) for c in flat), key=lambda d: len(d.states))
             current = child_dfas[0]
             for nxt in child_dfas[1:]:
-                inter_est = len(current.states) * len(nxt.states)
-                if inter_est > self.max_product_states:
-                    raise ValueError(f"Intermediate product would exceed safe size ({inter_est} > {self.max_product_states}).")
                 current = self.product_engine.combine(current, nxt, spec.logic_type)
+                if len(current.states) > self.max_product_states:
+                    raise ValueError(f"Product is too large: {len(current.states)} states "
+                                     f"(threshold={self.max_product_states})")
 
             return current
 

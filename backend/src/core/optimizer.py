@@ -211,7 +211,9 @@ class DFAOptimizer:
                     cleaned_transitions[state][symbol] = dead_state_name
 
         # Step 5: Filter accept states
-        cleaned_accept = [s for s in dfa.accept_states if s in final_states]
+        # Filter by the useful states: the dead state may carry the name of a
+        # removed accept state.
+        cleaned_accept = [s for s in dfa.accept_states if s in useful_states]
         
         # Step 6: Validate start state
         if dfa.start_state not in final_states:
