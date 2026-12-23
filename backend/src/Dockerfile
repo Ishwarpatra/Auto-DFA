@@ -4,7 +4,7 @@ FROM python:3.12.16-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-# Same layout as the repository, because the code finds config/ and .cache/ relative to itself.
+# Same layout as the repository, because the code finds config/ relative to itself.
 WORKDIR /app/src
 
 # Install system dependencies (curl for healthchecks)
@@ -18,10 +18,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY config /app/config
 COPY src .
 
-# Run as an unprivileged user that can write only to the DFA cache
-RUN useradd --uid 10001 --no-create-home appuser \
-    && mkdir /app/.cache \
-    && chown appuser /app/.cache
+# Run as an unprivileged user; the service writes nothing to disk
+RUN useradd --uid 10001 --no-create-home appuser
 USER appuser
 
 # Expose port

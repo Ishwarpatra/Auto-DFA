@@ -55,12 +55,12 @@ jobs:
 
       - name: Run unit tests with coverage
         working-directory: backend/src
-        run: python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov=api --cov-fail-under=80 --cov-report=term-missing
+        run: python -m pytest tests/ -v --tb=short --cov=core --cov=main --cov=api --cov=web --cov-fail-under=80 --cov-report=term-missing
 
-      # The total above could hide a poorly tested api.py, so it has its own floor.
+      # The total above could hide a poorly tested API layer, so it has its own floor.
       - name: Check coverage of the API
         working-directory: backend/src
-        run: python -m coverage report --include=api.py --fail-under=80 --show-missing
+        run: python -m coverage report --include="api.py,web/*" --fail-under=80 --show-missing
 
   # ==========================================================================
   # Lint and type checks
@@ -91,7 +91,7 @@ jobs:
 
       - name: Type check
         working-directory: backend/src
-        run: mypy --config-file ../../.github/workflows/ci/mypy.ini main.py api.py core
+        run: mypy --config-file ../../.github/workflows/ci/mypy.ini main.py api.py core web
 
   # ==========================================================================
   # Frontend

@@ -8,7 +8,6 @@ using BOTH internal (white-box) and oracle (black-box) validation.
 All telemetry emitted as structured JSON via structlog.
 Features:
 - Parallel processing with multiprocessing.Pool
-- Persistent cache with SQLite
 - Structured logging for ELK/Datadog ingestion
 - Schema validation with Pydantic
 - Timeout handling per test case
@@ -217,67 +216,55 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
 
     t0 = time.perf_counter()
     dfa = None
-    system = None
 
-    # CRITICAL: Use context manager protocol for deterministic cache cleanup
-    # This guarantees cache.close() is called regardless of success/failure
     from main import DFAGeneratorSystem
-    with DFAGeneratorSystem() as system:
-        try:
-            # Analyze
-            spec = system.analyst.analyze(prompt)
-            result["actual_type"] = spec.logic_type
-            _log.info("analyst_complete", prompt=prompt, logic_type=spec.logic_type, alphabet=list(spec.alphabet), test_index=test_idx)
+    system = DFAGeneratorSystem()
+    try:
+        # Analyze
+        spec = system.analyst.analyze(prompt)
+        result["actual_type"] = spec.logic_type
+        _log.info("analyst_complete", prompt=prompt, logic_type=spec.logic_type, alphabet=list(spec.alphabet), test_index=test_idx)
 
-            # Design
-            dfa = system.architect.design(spec)
-            result["states"] = len(dfa.states)
-            _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
-        except PromptError as refusal:
-            # The system declined to answer: not the same as a wrong answer.
-            result["status"] = Status.REFUSED
-            result["error"] = str(refusal)
-            result["error_type"] = ErrorType.PERMANENT
-        except Exception as exc:
-            # Any other failure, a plain ValueError included, is a bug.
-            result["status"] = Status.ERROR
-            result["error"] = f"{type(exc).__name__}: {exc}"
-            result["error_type"] = classify_error(exc)
+        # Design
+        dfa = system.architect.design(spec)
+        result["states"] = len(dfa.states)
+        _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
+    except PromptError as refusal:
+        # The system declined to answer: not the same as a wrong answer.
+        result["status"] = Status.REFUSED
+        result["error"] = str(refusal)
+        result["error_type"] = ErrorType.PERMANENT
+    except Exception as exc:
+        # Any other failure, a plain ValueError included, is a bug.
+        result["status"] = Status.ERROR
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        result["error_type"] = classify_error(exc)
+    else:
+        # White-box validation
+        is_valid, error_msg = system.validator.validate(dfa, spec)
+        result["internal_validated"] = is_valid
+        _log.info("validator_result", prompt=prompt, passed=is_valid, error=error_msg, test_index=test_idx)
+
+        # Black-box oracle verification using core.oracle module
+        oracle = _oracle_verify(dfa, case, _log)
+        result["oracle_validated"] = oracle["oracle_pass"]
+        result["oracle_strings_checked"] = oracle["checked"]
+        result["oracle_accept_failures"] = ";".join(s or "(empty)" for s in oracle["accept_failures"][:3])
+        result["oracle_reject_failures"] = ";".join(s or "(empty)" for s in oracle["reject_failures"][:3])
+        result["oracle_source"] = oracle.get("oracle_source", "test_case")
+
+        if is_valid and oracle["oracle_pass"]:
+            result["status"] = Status.PASS
+        elif is_valid and not oracle["oracle_pass"]:
+            result["status"] = Status.ORACLE_FAIL
+            result["error"] = (f"Oracle failures: accept={oracle['accept_failures'][:2]}, "
+                               f"reject={oracle['reject_failures'][:2]}" if oracle["checked"]
+                               else "No expected string was compared with the DFA")
         else:
-            # White-box validation
-            is_valid, error_msg = system.validator.validate(dfa, spec)
-            result["internal_validated"] = is_valid
-            _log.info("validator_result", prompt=prompt, passed=is_valid, error=error_msg, test_index=test_idx)
-
-            # Black-box oracle verification using core.oracle module
-            oracle = _oracle_verify(dfa, case, _log)
-            result["oracle_validated"] = oracle["oracle_pass"]
-            result["oracle_strings_checked"] = oracle["checked"]
-            result["oracle_accept_failures"] = ";".join(s or "(empty)" for s in oracle["accept_failures"][:3])
-            result["oracle_reject_failures"] = ";".join(s or "(empty)" for s in oracle["reject_failures"][:3])
-            result["oracle_source"] = oracle.get("oracle_source", "test_case")
-
-            if is_valid and oracle["oracle_pass"]:
-                result["status"] = Status.PASS
-            elif is_valid and not oracle["oracle_pass"]:
-                result["status"] = Status.ORACLE_FAIL
-                result["error"] = (f"Oracle failures: accept={oracle['accept_failures'][:2]}, "
-                                   f"reject={oracle['reject_failures'][:2]}" if oracle["checked"]
-                                   else "No expected string was compared with the DFA")
-            else:
-                result["status"] = Status.FAIL
-                result["error"] = error_msg or "Validation failed"
-
-    # Context manager __exit__ has been called - cache is closed
+            result["status"] = Status.FAIL
+            result["error"] = error_msg or "Validation failed"
 
     result["time_ms"] = round((time.perf_counter() - t0) * 1000, 2)
-    # CRITICAL: Return cache statistics for telemetry rollup
-    if system and hasattr(system, 'architect'):
-        result["cache_hits"] = system.architect.cache_hits
-        result["cache_misses"] = system.architect.cache_misses
-    else:
-        result["cache_hits"] = 0
-        result["cache_misses"] = 0
     _log.info("test_complete", prompt=prompt, status=result["status"], time_ms=result["time_ms"], test_index=test_idx)
     return result
 
@@ -365,19 +352,15 @@ class BatchVerifier:
         self.model_version = model_version
         self.test_timeout_sec = test_timeout_sec
         self.system = None
-        self.cache = None
         self.results = []
         self.test_suite = []
         self.failed_dfa_dir = None
-        self.cache_hits = 0
-        self.cache_misses = 0
 
     def initialize_system(self, model_name: str = "gpt-4o-mini", max_product_states: int = 100) -> bool:
         try:
             from main import DFAGeneratorSystem
             self.system = DFAGeneratorSystem(model_name=model_name, max_product_states=max_product_states)
-            # CRITICAL: diskcache with WAL mode is initialized inside ArchitectAgent
-            log.info("system_initialized", model=model_name, max_product_states=max_product_states, diskcache_wal=True)
+            log.info("system_initialized", model=model_name, max_product_states=max_product_states)
             if self.export_failed:
                 self.failed_dfa_dir = SCRIPT_DIR / "failed_dfas"
                 self.failed_dfa_dir.mkdir(exist_ok=True)
@@ -450,29 +433,6 @@ class BatchVerifier:
         answered = total - refused
         avg_ms = sum(r["time_ms"] for r in self.results) / total if total else 0
 
-        # CRITICAL: Aggregate cache hit/miss statistics from all test results
-        total_cache_hits = sum(r.get("cache_hits", 0) for r in self.results)
-        total_cache_misses = sum(r.get("cache_misses", 0) for r in self.results)
-        total_cache_lookups = total_cache_hits + total_cache_misses
-        cache_hit_ratio = (total_cache_hits / total_cache_lookups * 100) if total_cache_lookups > 0 else 0.0
-
-        # Cache metrics from diskcache
-        cache_metrics = {}
-        total_entries = 0
-        
-        if self.system and hasattr(self.system, 'architect') and hasattr(self.system.architect, 'cache'):
-            try:
-                cache = self.system.architect.cache
-                total_entries = len(cache)
-                # diskcache doesn't track hits/misses internally, but we can report size
-                cache_metrics = {
-                    "cache_total_entries": total_entries,
-                    "cache_directory": cache.directory,
-                    "cache_volume_bytes": cache.volume(),
-                }
-            except Exception as e:
-                log.warning("cache_stats_failed", error=str(e))
-
         log.info(
             "batch_summary",
             total=total, passed=passed, failed_internal=failed, failed_oracle=oracle_failed,
@@ -481,9 +441,6 @@ class BatchVerifier:
             cases_compared_with_no_string=sum(1 for r in self.results if not r.get("oracle_strings_checked")),
             pass_rate=round(passed / answered * 100, 2) if answered else 0,
             avg_time_ms=round(avg_ms, 2),
-            cache_hits=total_cache_hits, cache_misses=total_cache_misses,
-            cache_hit_ratio=round(cache_hit_ratio, 2),
-            cache_persistent_metrics=cache_metrics,
         )
 
         # Category breakdown
@@ -513,19 +470,6 @@ class BatchVerifier:
                 log.warning("oracle_failure_detected", prompt=r["prompt"],
                             oracle_accept_failures=r.get("oracle_accept_failures", ""),
                             oracle_reject_failures=r.get("oracle_reject_failures", ""))
-
-        # CRITICAL: Cache regression alert - only fire on actual duplicate prompts in input
-        # High cache_hit_ratio is expected behavior for repeated CI/CD runs with known prompts.
-        # Only warn if the same prompt appears multiple times in the CURRENT test suite.
-        prompt_counts: Dict[str, int] = {}
-        for r in self.results:
-            p = r["prompt"]
-            prompt_counts[p] = prompt_counts.get(p, 0) + 1
-        duplicate_prompts = sum(1 for count in prompt_counts.values() if count > 1)
-        
-        if duplicate_prompts > 0:
-            log.warning("cache_regression_alert", message="Duplicate prompts detected in test suite",
-                        duplicate_prompt_count=duplicate_prompts, total_prompts=len(self.results))
 
     def export_csv(self, filepath: str) -> None:
         if not self.results:
@@ -593,7 +537,7 @@ def main() -> int:
     parser.add_argument("--save-failures", action="store_true", help="Save Oracle failures to bank")
     parser.add_argument("--failure-bank", type=str, default=None, help="Path to failure bank file")
     parser.add_argument("--timeout", type=int, default=30, help="Per-test timeout in seconds")
-    parser.add_argument("--model-version", type=str, default="v1", help="Model version for cache invalidation")
+    parser.add_argument("--model-version", type=str, default="v1", help="Model version label")
     parser.add_argument("--max-refused", type=int, default=0,
                         help="Fail the run if more prompts than this are refused (default: 0)")
     parser.add_argument("--no-color", action="store_true",
@@ -624,10 +568,6 @@ def main() -> int:
 
     if args.save_failures:
         verifier.export_failure_bank(args.failure_bank)
-
-    # CRITICAL: Close diskcache to flush WAL buffer to disk
-    if verifier.system:
-        verifier.system.close()
 
     failed_count = sum(1 for r in verifier.results if r["status"] in (Status.FAIL, Status.ORACLE_FAIL, Status.ERROR, Status.TIMEOUT))
     # CRITICAL: Fail if no tests were executed (prevents false-positive success).

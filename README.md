@@ -11,7 +11,7 @@ Auto-DFA is a tool for formal language theory and automata computation. It turns
 * **English to DFA (Forward Pipeline)**: Parses supported English phrasings (e.g. "strings ending in '01'", "even number of 1s and divisible by 3") by rule and builds the state machine, which is then checked against the parsed specification.
 * **Image to Grammar & Language (Reverse Pipeline)**: Ingests uploaded DFA diagram images, parses graph structure into strict schemas, derives formal Right-Linear Regular Grammars ($S \to aA, A \to \varepsilon$), and synthesizes natural language descriptions.
 * **Separation of model and mathematics**: In the reverse pipeline the vision model only reads the picture and words the description; structure checks and the grammar are computed in code (DeterministicValidator, GrammarBuilder).
-* **Deterministic Minimization & Composition**: Performs Hopcroft/BFS minimization, product construction (AND/OR/NOT), and truth oracle verification.
+* **Composition and checking**: Combines conditions (AND/OR/NOT) by product construction, minimizes the combined machine by partition refinement, and marks a DFA valid only after comparing it with the parsed specification on strings of every length.
 * **Interactive Visualization**: Real-time SVG rendering with zoom, pan, touch gestures, and Graphviz DOT / JSON export formats.
 
 ---
@@ -27,9 +27,6 @@ AnalystAgent ──► LogicSpec (AST) ──► ArchitectAgent ──► DFA Mo
                                                           │
                                                           ▼
                                                 DeterministicValidator
-                                                          │
-                                                          ▼
-                                                     DFAOptimizer
 
 === Reverse Pipeline: Diagram Image to Grammar & Language (needs an API key) ===
 [Diagram Image]
@@ -44,70 +41,69 @@ GrammarBuilder (Deterministic Math: S -> aA, A -> ε)
 DescriberAgent (Natural Language Synthesis)
 ```
 
-"Agent" in these class names means a processing stage. `AnalystAgent` and `ArchitectAgent` do not call a model: `BaseAgent.call_ollama` is a placeholder that returns nothing. `VisionAgent` and `DescriberAgent` call Gemini or OpenRouter when `GEMINI_API_KEY` or `OPENROUTER_API_KEY` is set. The command-line tool (`main.py`) can additionally ask a local Ollama model to repair a DFA that fails validation; the REST API does not.
+"Agent" in these class names means a processing stage. `AnalystAgent` and `ArchitectAgent` do not call a model; a request the rules do not understand is refused. `VisionAgent` and `DescriberAgent` call Gemini or OpenRouter when `GEMINI_API_KEY` or `OPENROUTER_API_KEY` is set. The command-line tool (`main.py`) can additionally ask a local Ollama model to repair a DFA that fails validation; the REST API does not.
 
 ---
 
 ## Project Structure
 
 ```
-toc_aiagent/
+Auto-DFA/
 ├── README.md                       # Project overview and quick start
 ├── DESIGN.md                       # Design tokens, palette, and style direction
 ├── docker-compose.yml              # Docker orchestration (V2 compatible)
-├── .github/workflows/qa.yml        # CI test workflow
+├── .github/workflows/qa.yml        # CI workflow
 │
 ├── docs/                           # Architecture and operational guides
-│   ├── architecture.md             # System design & bidirectional pipelines
-│   ├── deployment.md               # Production deployment guide
-│   ├── testing.md                  # Test suites and QA oracle framework
-│   ├── changelog.md                # Version history and milestone logs
-│   └── commit_history.md           # Repository commit record
 │
 ├── backend/
-│   ├── src/                        # FastAPI service and core engines
-│   │   ├── api.py                  # REST API server (/generate, /reverse-engineer, /health)
-│   │   ├── main.py                 # DFAGeneratorSystem orchestrator & lifecycle manager
-│   │   ├── core/                   # Mathematical and agent modules
-│   │   │   ├── models.py           # Pydantic schemas: LogicSpec, DFA
-│   │   │   ├── grammar.py          # DFA to Right-Linear Grammar engine
-│   │   │   ├── providers.py        # Gemini and OpenRouter vision providers
-│   │   │   ├── agents.py           # Analyst, Architect, Vision, and Describer agents
-│   │   │   ├── validator.py        # Graph integrity and semantic validation
-│   │   │   ├── repair.py           # Optional Ollama repair, command line only
-│   │   │   ├── optimizer.py        # State minimization (unreachable/dead state removal)
-│   │   │   ├── product.py          # Product construction for AND/OR/NOT
-│   │   │   ├── oracle.py           # Ground-truth test oracle
-│   │   │   ├── normalizer.py       # Prompt pre-processing and synonym mapping
-│   │   │   └── pattern_parser.py   # Atomic logic regex extractor
-│   │   └── tests/                  # 421 unit and integration tests
-│   └── requirements.txt            # Python dependencies
+│   ├── config/                     # Pattern definitions read at run time
+│   ├── qa/                         # Batch verification and test generation scripts
+│   └── src/
+│       ├── api.py                  # The application (`api:app`): startup, middleware, CORS
+│       ├── web/                    # HTTP layer
+│       │   ├── routers/            # health, generate, export, reverse, oracle
+│       │   ├── security.py         # API key and rate limits
+│       │   ├── limits.py           # Request size limits
+│       │   ├── work.py             # Thread pools with time limits
+│       │   ├── design.py           # Request model and the prompt-to-DFA steps
+│       │   └── errors.py           # How errors are reported
+│       ├── main.py                 # DFAGeneratorSystem and the command line
+│       ├── core/
+│       │   ├── machines/           # One module per machine type, and the shared simulator
+│       │   ├── models.py           # LogicSpec (and DFA, from machines/)
+│       │   ├── prompt_parser.py    # English to LogicSpec, by rule
+│       │   ├── analyst.py          # AnalystAgent: calls the parser
+│       │   ├── architect.py        # ArchitectAgent: builds and combines DFAs
+│       │   ├── dfa_builders.py     # One builder per kind of condition
+│       │   ├── product.py          # Product construction and minimization
+│       │   ├── validator.py        # Exact check of a DFA against its LogicSpec
+│       │   ├── limits.py           # Size limits on a request
+│       │   ├── oracle.py           # Example strings for /oracle/verify and QA
+│       │   ├── vision.py           # VisionAgent and DescriberAgent (image upload)
+│       │   ├── providers.py        # Gemini and OpenRouter
+│       │   ├── grammar.py          # DFA to right-linear grammar
+│       │   ├── repair.py           # Optional Ollama repair, command line only
+│       │   ├── optimizer.py        # Trims useless states, used by repair.py
+│       │   ├── pattern_parser.py   # Pattern helpers used by the QA scripts
+│       │   ├── normalizer.py       # Synonym mapping (not used by the service)
+│       │   └── schemas.py          # Test-case schemas for the QA scripts
+│       ├── tests/                  # Unit and integration tests
+│       └── requirements.txt        # Python dependencies
 │
-└── frontend/                       # React + Vite client interface
-    ├── src/
-    │   ├── App.jsx                 # Main application UI
-    │   ├── App.css                 # Component layout and styling
-    │   ├── index.css               # WCAG 2.1 AA design tokens
-    │   └── components/
-    │       ├── Canvas.jsx          # SVG visualization with pan and zoom
-    │       └── ErrorBoundary.jsx   # Error fallback container
-    └── package.json
+└── frontend/                       # React + Vite client
+    ├── e2e/                        # Browser tests
+    └── src/
+        ├── App.jsx                 # Root component
+        ├── pages/GeneratorPage.jsx # Describe a language, see its DFA
+        ├── components/             # PromptPanel, Canvas, Diagram, TransitionList, ErrorBoundary
+        ├── api/                    # Calls to the backend and their error messages
+        ├── diagramLayout.js        # Where states, arrows and labels go
+        ├── App.css                 # Component layout and styling
+        └── index.css               # Design tokens
 ```
 
----
-
-## Core Modules
-
-| Module | Location | Description |
-| :--- | :--- | :--- |
-| `api.py` | `backend/src/` | REST endpoints: `/generate`, `/reverse-engineer`, `/export/*`, `/oracle/verify` |
-| `grammar.py` | `backend/src/core/` | Right-Linear Regular Grammar builder ($S \to aA, A \to \varepsilon$) |
-| `providers.py` | `backend/src/core/` | Unified multimodal vision providers (Gemini, OpenRouter) |
-| `agents.py` | `backend/src/core/` | Analyst, Architect, Vision, and Describer agent implementations |
-| `validator.py` | `backend/src/core/` | Graph structural validation and truth simulation |
-| `optimizer.py` | `backend/src/core/` | State minimization and reachability analysis |
-| `product.py` | `backend/src/core/` | Product automata construction for boolean composition |
-| `repair.py` | `backend/src/core/` | Optional Ollama-based repair of DFAs that fail validation (command line only) |
+The design of the backend, and how another machine type would be added, is in [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -170,6 +166,7 @@ Generate a DFA from a natural language prompt.
 ```json
 {
   "valid": true,
+  "message": "DFA generated successfully",
   "dfa": {
     "states": ["q0", "q1", "q2"],
     "alphabet": ["0", "1"],
@@ -179,14 +176,22 @@ Generate a DFA from a natural language prompt.
       "q2": {"0": "q1", "1": "q0"}
     },
     "start_state": "q0",
-    "accept_states": ["q2"]
+    "accept_states": ["q2"],
+    "reasoning": ""
   },
-  "metrics": {
-    "state_count": 3,
-    "transition_count": 6
-  }
+  "spec": {
+    "logic_type": "ENDS_WITH",
+    "target": "01",
+    "alphabet": ["0", "1"],
+    "children": [],
+    "reasoning": null,
+    "unverified": false
+  },
+  "performance": {"total_ms": 1.2, "analysis_ms": 0.8, "architecture_ms": 0.1, "validation_ms": 0.0}
 }
 ```
+
+A request that is not understood gets status 400 with the reason in `detail.error`.
 
 ### 2. `POST /reverse-engineer`
 Upload a DFA state diagram image to extract its model, grammar, and description.
@@ -197,7 +202,7 @@ Upload a DFA state diagram image to extract its model, grammar, and description.
 ```json
 {
   "success": true,
-  "valid": true,
+  "valid": false,
   "dfa": {
     "states": ["q0", "q1"],
     "alphabet": ["0", "1"],
@@ -213,19 +218,27 @@ Upload a DFA state diagram image to extract its model, grammar, and description.
     "A": ["0S", "1A", ""]
   },
   "grammar_formatted": "Start symbol: S\nProductions:\n  S -> 0S | 1A\n  A -> 0S | 1A | ε",
-  "description": "Accepts binary strings ending with 1."
+  "description": "Accepts binary strings ending with 1.",
+  "message": "The structure was checked, but the automaton was not compared with the image.",
+  "error": null
 }
 ```
+
+`valid` is always `false` here: nothing compares the DFA with the picture.
+
+### 3. Other endpoints
+
+`POST /export/json` and `/export/dot` take the same body as `/generate` and return a file. `POST /oracle/verify` says which of your strings satisfy a condition and gives example strings. `GET /health` reports whether the service started.
 
 ---
 
 ## Testing
 
-Run the full pytest suite:
-
 ```bash
 cd backend/src
-python -m pytest tests/ -v
-```
+python -m pytest tests/
 
-**Test suite result:** `421 passed in 6.95s`
+cd ../../frontend
+npm ci && npm run lint && npm test && npm run build
+npm run test:browser    # needs Chrome or Edge
+```

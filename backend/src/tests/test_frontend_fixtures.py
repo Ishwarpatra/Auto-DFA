@@ -10,7 +10,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parents[1]
 FIXTURES = SRC.parents[1] / "frontend" / "e2e" / "fixtures.json"
@@ -43,21 +42,20 @@ PROMPTS = [
 
 def current():
     """What the backend answers for each prompt, as /generate would send it."""
-    from core.agents import AnalystAgent, ArchitectAgent
+    from core.analyst import AnalystAgent
+    from core.architect import ArchitectAgent
     from core.validator import DeterministicValidator
 
     analyst = AnalystAgent(model_name="test")
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        architect = ArchitectAgent(model_name="test")
-        answers = {}
-        for prompt in PROMPTS:
-            spec = analyst.analyze(prompt)
-            dfa = architect.design(spec)
-            valid, _ = DeterministicValidator().validate(dfa, spec)
-            body = dfa.model_dump()
-            del body["reasoning"]  # free text, not drawn
-            answers[prompt] = {"valid": valid, "dfa": body}
+    architect = ArchitectAgent(model_name="test")
+    answers = {}
+    for prompt in PROMPTS:
+        spec = analyst.analyze(prompt)
+        dfa = architect.design(spec)
+        valid, _ = DeterministicValidator().validate(dfa, spec)
+        body = dfa.model_dump()
+        del body["reasoning"]  # free text, not drawn
+        answers[prompt] = {"valid": valid, "dfa": body}
     return answers
 
 
@@ -66,7 +64,7 @@ def test_the_browser_fixtures_are_what_the_backend_returns():
 
 
 def test_every_quick_example_in_the_app_is_answered():
-    app = (FIXTURES.parents[1] / "src" / "App.jsx").read_text(encoding="utf-8")
+    app = (FIXTURES.parents[1] / "src" / "components" / "PromptPanel.jsx").read_text(encoding="utf-8")
     block = re.search(r"EXAMPLE_PROMPTS = \[(.*?)\];", app, re.S)
     assert block, "the list of examples has moved"
     examples = re.findall(r'"([^"]+)"', block[1])

@@ -4,10 +4,10 @@ from core.product import ProductConstructionEngine
 from core.models import DFA, LogicSpec
 from main import DFAGeneratorSystem
 from core.validator import DeterministicValidator
-from core.agents import AnalystAgent, ArchitectAgent, BaseAgent 
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 
-base = BaseAgent(model_name="test")
-agent = AnalystAgent(base)
+agent = AnalystAgent("test")
 
 def test_prompt1():
     spec = agent.analyze("Design a DFA that accepts strings starting with 'a'")
@@ -35,9 +35,8 @@ def test_prompt4():
 
 
 import json
-from unittest.mock import patch
 
-from core.agents import AnalystAgent
+from core.analyst import AnalystAgent
 
 
 def test_composite_starts_with_a_and_ends_with_b():
@@ -101,96 +100,47 @@ def test_composite_starts_with_a_and_ends_with_b():
 #     print(spec.target)
 #     assert spec.target == "a"
     
-architect = ArchitectAgent(base)
-
-from unittest.mock import patch
-import json
+architect = ArchitectAgent("test")
 
 def test_architect_starts_with_a():
     spec = agent.analyze("Design a DFA that accepts strings starting with 'a'")
-    fake_response = json.dumps({
-        "states": ["q0", "q1", "q_dead"],
-        "start_state": "q0",
-        "accept_states": ["q1"],
-        "transitions": {
-            "q0": {"a": "q1", "b": "q_dead"},
-            "q1": {"a": "q1", "b": "q1"},
-            "q_dead": {"a": "q_dead", "b": "q_dead"}
-        }
-    })
-
-    with patch("core.agents.ArchitectAgent.call_ollama", return_value=fake_response):
-        dfa = architect.design(spec)
-        assert dfa.start_state == "q0"
-        assert dfa.accept_states == ["q1"]
-        print(dfa.transitions)
-        
+    dfa = architect.design(spec)
+    assert dfa.start_state == "q0"
+    assert dfa.accept_states == ["q1"]
+    print(dfa.transitions)
+    
 
 def test_architect_ends_with_b():
     spec = agent.analyze("Design a DFA that accepts strings ending with 'b'")
-    fake_response = json.dumps({
-        "states": ["q0", "q1"],
-        "start_state": "q0",
-        "accept_states": ["q1"],
-        "transitions": {
-            "q0": {"a": "q0", "b": "q1"},
-            "q1": {"a": "q0", "b": "q1"}
-        }
-    })
-
-    with patch("core.agents.ArchitectAgent.call_ollama", return_value=fake_response):
-        dfa = architect.design(spec)
-        assert dfa.start_state == "q0"
-        assert dfa.accept_states == ["q1"]
-        print(dfa.transitions)
+    dfa = architect.design(spec)
+    assert dfa.start_state == "q0"
+    assert dfa.accept_states == ["q1"]
+    print(dfa.transitions)
 
 def test_architect_ends_with_0():
     spec = agent.analyze("Design a DFA that accepts strings ending with '0'")
 
-    fake_response = json.dumps({
-        "states": ["q0", "q1"],
-        "start_state": "q0",
-        "accept_states": ["q1"],
-        "transitions": {
-            "q0": {"0": "q1", "1": "q0"},
-            "q1": {"0": "q1", "1": "q0"}
-        }
-    })
+    dfa = architect.design(spec)
 
-    with patch("core.agents.ArchitectAgent.call_ollama", return_value=fake_response):
-        dfa = architect.design(spec)
+    assert dfa.start_state == "q0"
+    assert dfa.accept_states == ["q1"]
+    assert dfa.transitions["q0"]["0"] == "q1"
+    assert dfa.transitions["q1"]["1"] == "q0"
 
-        assert dfa.start_state == "q0"
-        assert dfa.accept_states == ["q1"]
-        assert dfa.transitions["q0"]["0"] == "q1"
-        assert dfa.transitions["q1"]["1"] == "q0"
-
-        print(dfa.transitions)
+    print(dfa.transitions)
 
 
 def test_architect_starts_with_0():
     spec = agent.analyze("Design a DFA that accepts strings starting with '0'")
 
-    fake_response = json.dumps({
-        "states": ["q0", "q1", "q_dead"],
-        "start_state": "q0",
-        "accept_states": ["q1"],
-        "transitions": {
-            "q0": {"0": "q1", "1": "q_dead"},
-            "q1": {"0": "q1", "1": "q1"},
-            "q_dead": {"0": "q_dead", "1": "q_dead"}
-        }
-    })
+    dfa = architect.design(spec)
 
-    with patch("core.agents.ArchitectAgent.call_ollama", return_value=fake_response):
-        dfa = architect.design(spec)
+    assert dfa.start_state == "q0"
+    assert dfa.accept_states == ["q1"]
+    assert dfa.transitions["q0"]["0"] == "q1"
+    assert dfa.transitions["q0"]["1"] == "q_dead"
 
-        assert dfa.start_state == "q0"
-        assert dfa.accept_states == ["q1"]
-        assert dfa.transitions["q0"]["0"] == "q1"
-        assert dfa.transitions["q0"]["1"] == "q_dead"
-
-        print(dfa.transitions)
+    print(dfa.transitions)
 
 
 

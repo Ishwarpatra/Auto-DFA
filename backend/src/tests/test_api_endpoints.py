@@ -20,6 +20,7 @@ import api
 import reference
 from core.limits import PromptError
 from core.models import DFA, LogicSpec
+from web import limits
 from core.repair import LLMConnectionError
 
 
@@ -31,9 +32,8 @@ def fresh_rate_limits():
 
 
 @pytest.fixture(autouse=True)
-def no_key_and_no_disk_cache():
-    with patch("api.API_KEY", None), patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
+def no_key():
+    with patch("web.security.API_KEY", None):
         yield
 
 
@@ -240,15 +240,6 @@ def test_a_system_that_cannot_start_answers_503(caplog):
     assert "Failed to initialize system" in caplog.text
 
 
-def test_a_failing_shutdown_is_only_logged(caplog):
-    system = MagicMock()
-    system.close.side_effect = OSError("disk gone")
-    with client_with(system), TestClient(api.app):
-        pass
-    assert "Error during system shutdown: disk gone" in caplog.text
-    assert api.app.state.system is None
-
-
 def pydantic_error():
     class Model(BaseModel):
         number: int
@@ -291,7 +282,8 @@ def test_a_failure_gives_the_right_status_and_no_internal_text(stage, error, pat
 @pytest.fixture
 def upload():
     def post(content=b"image", content_type="image/png", error=None):
-        with client_with(MagicMock()), patch("api.VisionAgent") as agent, TestClient(api.app) as c:
+        with client_with(MagicMock()), patch("web.routers.reverse.VisionAgent") as agent, \
+                TestClient(api.app) as c:
             agent.return_value.process_image.side_effect = error
             return c.post("/reverse-engineer", files={"file": ("d.png", content, content_type)})
 
@@ -301,7 +293,7 @@ def upload():
 @pytest.mark.parametrize("options,status,error_type", [
     ({"content_type": "text/plain"}, 400, "InvalidFileType"),
     ({"content": b""}, 400, "EmptyFile"),
-    ({"content": b"x" * (api.MAX_IMAGE_SIZE_BYTES + 1)}, 413, "PayloadTooLarge"),
+    ({"content": b"x" * (limits.MAX_IMAGE_SIZE_BYTES + 1)}, 413, "PayloadTooLarge"),
     ({"error": ValueError("not a state diagram")}, 422, "DFAValidationError"),
     ({"error": RuntimeError("secret internal value")}, 500, "RuntimeError"),
 ], ids=["wrong type", "empty", "too large", "unreadable", "crash"])
@@ -350,7 +342,8 @@ def test_generate_does_not_mark_a_rejected_dfa_valid(client):
 ], ids=["export json", "export dot", "reverse engineer"])
 def test_refused_without_the_right_key(path, request_body, headers):
     system = MagicMock()
-    with patch("api.API_KEY", "test-secret-key"), client_with(system), patch("api.VisionAgent") as vision, \
+    with patch("web.security.API_KEY", "test-secret-key"), client_with(system), \
+            patch("web.routers.reverse.VisionAgent") as vision, \
             TestClient(api.app, raise_server_exceptions=False) as c:
         response = c.post(path, headers=headers, **request_body)
     assert response.status_code == 401

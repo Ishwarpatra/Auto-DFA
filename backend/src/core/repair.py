@@ -309,7 +309,7 @@ Example output format:
         
         # Clean transitions
         raw_transitions = data.get('transitions', {})
-        transitions = {}
+        transitions: Dict[str, Dict[str, str]] = {}
         
         for state in clean_states:
             transitions[state] = {}

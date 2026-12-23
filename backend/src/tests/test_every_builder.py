@@ -7,21 +7,17 @@ here as "what must be remembered about the string so far" (start, step) and
 visits every pair they can reach, so any string they disagree on is found.
 """
 from collections import deque
-from unittest.mock import patch
 
 import pytest
 
 import reference
-from core.agents import ArchitectAgent
+from core.architect import ArchitectAgent
 from core.models import LogicSpec
 
 
 @pytest.fixture(scope="module")
 def architect():
-    """An architect that never reads or writes the on-disk cache."""
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        yield ArchitectAgent(model_name="test")
+    return ArchitectAgent(model_name="test")
 
 
 def shortest_difference(dfa, start, step, accepts):

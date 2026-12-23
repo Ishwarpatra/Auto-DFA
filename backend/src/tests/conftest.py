@@ -15,18 +15,6 @@ if SRC_DIR not in sys.path:
 # ============== LLM Mock Fixtures ==============
 
 @pytest.fixture
-def mock_ollama_response():
-    """
-    Fixture to mock BaseAgent.call_ollama with a custom response.
-    Usage:
-        def test_something(mock_ollama_response):
-            mock_ollama_response.return_value = '{"logic_type": "CONTAINS", "target": "1"}'
-    """
-    with patch('core.agents.BaseAgent.call_ollama') as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_repair_ollama():
     """
     Fixture to mock DFARepairEngine._call_ollama with a custom response.

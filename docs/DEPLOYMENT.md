@@ -114,7 +114,7 @@ Every `/generate` response includes a timing breakdown:
 
 ## Backup Strategy
 
-Auto-DFA is stateless except for cache and output artifacts:
+Auto-DFA is stateless except for output artifacts:
 
 | Data | Location | Backup Method |
 |---|---|---|

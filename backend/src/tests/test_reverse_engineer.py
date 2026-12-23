@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from core.models import DFA
 from core.validator import DeterministicValidator
 from core.grammar import GrammarBuilder
-from core.agents import VisionAgent, DescriberAgent
+from core.vision import VisionAgent, DescriberAgent
 from core.providers import VisionProvider
 from api import app
 
@@ -153,8 +153,8 @@ class TestReverseEngineerEndpoint(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
-    @patch("api.VisionAgent")
-    @patch("api.DescriberAgent")
+    @patch("web.routers.reverse.VisionAgent")
+    @patch("web.routers.reverse.DescriberAgent")
     def test_reverse_engineer_endpoint_success(self, mock_desc_cls, mock_vision_cls):
         # Mock VisionAgent
         mock_vision_inst = MagicMock()

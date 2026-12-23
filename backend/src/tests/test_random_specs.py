@@ -7,12 +7,11 @@ string and on seeded random long ones, and the validator's verdict on damaged
 copies of it is compared with an exact equivalence check.
 """
 import random
-from unittest.mock import patch
 
 import pytest
 
 import reference
-from core.agents import ArchitectAgent
+from core.architect import ArchitectAgent
 from core.limits import PromptError
 from core.models import DFA, LogicSpec
 from core.validator import DeterministicValidator
@@ -22,10 +21,7 @@ validator = DeterministicValidator()
 
 @pytest.fixture(scope="module")
 def architect():
-    """An architect that never reads or writes the on-disk cache."""
-    with patch("diskcache.Cache") as cache_class:
-        cache_class.return_value.get.return_value = None
-        yield ArchitectAgent(model_name="test")
+    return ArchitectAgent(model_name="test")
 
 
 def value(word, alphabet):

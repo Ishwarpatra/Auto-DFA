@@ -17,6 +17,8 @@ from fastapi.testclient import TestClient
 import api
 from api import app
 from core.models import DFA
+from web import limits, security, work
+from web.routers.oracle import OracleRequest
 
 KEY = "test-secret-key"
 AUTH = {"X-API-Key": KEY}
@@ -76,12 +78,12 @@ def _oracle(**overrides):
 class TestOracleAuthentication:
     @pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong"}])
     def test_refused_without_the_key(self, client, headers):
-        with patch("api.API_KEY", KEY):
+        with patch("web.security.API_KEY", KEY):
             response = client.post("/oracle/verify", json=_oracle(), headers=headers)
         assert response.status_code == 401
 
     def test_accepted_with_the_key(self, client):
-        with patch("api.API_KEY", KEY):
+        with patch("web.security.API_KEY", KEY):
             response = client.post("/oracle/verify", json=_oracle(), headers=AUTH)
         assert response.status_code == 200
         assert [r["satisfies"] for r in response.json()["test_results"]] == [True, False]
@@ -164,15 +166,15 @@ class TestBodySizeLimit:
         system.analyst.analyze.assert_not_called()
 
     def test_oversized_upload_refused_before_authentication_reads_it(self, client):
-        too_big = b"x" * (api.MAX_IMAGE_SIZE_BYTES + 200_000)
-        with patch("api.API_KEY", KEY):
+        too_big = b"x" * (limits.MAX_IMAGE_SIZE_BYTES + 200_000)
+        with patch("web.security.API_KEY", KEY):
             response = client.post(
                 "/reverse-engineer", files={"file": ("d.png", too_big, "image/png")}
             )
         assert response.status_code == 413
 
     def test_upload_over_the_json_limit_is_still_allowed(self, client):
-        with patch("api.VisionAgent") as vision:
+        with patch("web.routers.reverse.VisionAgent") as vision:
             vision.return_value.process_image.side_effect = ValueError("unreadable")
             response = client.post(
                 "/reverse-engineer",
@@ -196,14 +198,14 @@ class TestBodySizeLimit:
 
 class TestKeyComparison:
     def test_key_is_compared_in_constant_time(self, client):
-        with patch("api.API_KEY", KEY), \
+        with patch("web.security.API_KEY", KEY), \
                 patch("hmac.compare_digest", return_value=False) as compare:
             response = client.post("/generate", json={"prompt": "ends with 1"}, headers=AUTH)
         compare.assert_called_once_with(KEY.encode(), KEY.encode())
         assert response.status_code == 401
 
     def test_non_ascii_header_is_refused_not_crashed(self, client):
-        with patch("api.API_KEY", KEY):
+        with patch("web.security.API_KEY", KEY):
             response = client.post(
                 "/generate",
                 json={"prompt": "ends with 1"},
@@ -224,7 +226,7 @@ class TestKeyComparison:
                     "/generate", json={"prompt": "ends with 1"}, headers={"X-API-Key": sent}
                 )
 
-        with patch("api.API_KEY", "cl\u00e9"):
+        with patch("web.security.API_KEY", "cl\u00e9"):
             response = asyncio.run(scenario())
         assert sent in [value for _, value in response.request.headers.raw]
         assert response.status_code == 200
@@ -234,9 +236,9 @@ class TestKeyComparison:
 # B04: the server says clearly whether authentication is on
 # ---------------------------------------------------------------------------
 
-def _import_api_with(env):
-    """Run api.py again under a different environment, without touching `api`."""
-    spec = importlib.util.spec_from_file_location("api_env_copy", api.__file__)
+def _import_security_with(env):
+    """Run web/security.py again under a different environment, without touching the real one."""
+    spec = importlib.util.spec_from_file_location("security_env_copy", security.__file__)
     module = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, env):
         spec.loader.exec_module(module)
@@ -249,20 +251,20 @@ class TestAuthConfiguration:
     def test_blank_api_key_keeps_authentication_on(self, client, blank, headers):
         # A key that is set but blank is a configuration mistake: refuse everyone,
         # including a client that sends an empty header to match it.
-        configured = _import_api_with({"API_KEY": blank}).API_KEY
+        configured = _import_security_with({"API_KEY": blank}).API_KEY
         assert configured == blank
-        with patch("api.API_KEY", configured):
+        with patch("web.security.API_KEY", configured):
             response = client.post("/generate", json={"prompt": "a"}, headers=headers)
         assert response.status_code == 401
 
     def test_startup_warns_about_a_blank_key(self, system, caplog):
-        with patch("api.API_KEY", ""), patch("api.DFAGeneratorSystem", return_value=system):
+        with patch("web.security.API_KEY", ""), patch("api.DFAGeneratorSystem", return_value=system):
             with TestClient(app):
                 pass
         assert "set but blank" in caplog.text
 
     def test_startup_warns_when_authentication_is_off(self, system, caplog):
-        with patch("api.API_KEY", None), patch("api.DFAGeneratorSystem", return_value=system):
+        with patch("web.security.API_KEY", None), patch("api.DFAGeneratorSystem", return_value=system):
             with TestClient(app):
                 pass
         assert any(
@@ -271,7 +273,7 @@ class TestAuthConfiguration:
         )
 
     def test_no_warning_when_a_key_is_set(self, system, caplog):
-        with patch("api.API_KEY", KEY), patch("api.DFAGeneratorSystem", return_value=system):
+        with patch("web.security.API_KEY", KEY), patch("api.DFAGeneratorSystem", return_value=system):
             with TestClient(app):
                 pass
         assert "authentication is OFF" not in caplog.text
@@ -311,8 +313,8 @@ class TestRateLimitClientAddress:
     @pytest.fixture(autouse=True)
     def trust_the_proxy(self):
         with patch.dict(os.environ, {"TRUSTED_PROXY_IPS": PROXY}):
-            trusted = _import_api_with({}).TRUSTED_PROXIES
-        with patch("api.TRUSTED_PROXIES", trusted):
+            trusted = _import_security_with({}).TRUSTED_PROXIES
+        with patch("web.security.TRUSTED_PROXIES", trusted):
             yield
 
     def test_users_behind_the_proxy_have_separate_limits(self, connect):
@@ -348,15 +350,15 @@ class TestRateLimitClientAddress:
 
 class TestTrustedProxyConfiguration:
     def test_nothing_is_trusted_by_default(self):
-        assert _import_api_with({"TRUSTED_PROXY_IPS": ""}).TRUSTED_PROXIES == []
+        assert _import_security_with({"TRUSTED_PROXY_IPS": ""}).TRUSTED_PROXIES == []
 
     def test_addresses_and_networks_are_accepted(self):
-        module = _import_api_with({"TRUSTED_PROXY_IPS": " 172.28.0.10, 10.0.0.0/8 "})
+        module = _import_security_with({"TRUSTED_PROXY_IPS": " 172.28.0.10, 10.0.0.0/8 "})
         assert [str(n) for n in module.TRUSTED_PROXIES] == ["172.28.0.10/32", "10.0.0.0/8"]
 
     def test_a_typo_stops_startup(self):
         with pytest.raises(ValueError):
-            _import_api_with({"TRUSTED_PROXY_IPS": "frontend"})
+            _import_security_with({"TRUSTED_PROXY_IPS": "frontend"})
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +391,7 @@ def stalled(system):
         return True
 
     system.analyst.analyze.side_effect = stall
-    with patch("api.VisionAgent") as vision, \
+    with patch("web.routers.reverse.VisionAgent") as vision, \
             patch("core.oracle.check_condition", side_effect=stall_oracle):
         def stall_vision(*args):
             release.wait(2)
@@ -422,15 +424,15 @@ class TestSlowWorkDoesNotStallTheServer:
 class TestTimeLimit:
     @pytest.mark.parametrize("path", WORK_PATHS)
     def test_slow_work_is_answered_with_504(self, client, stalled, path):
-        pool = "api.vision_pool" if path == "/reverse-engineer" else "api.compute_pool"
-        with patch(pool, api.WorkPool(workers=1, max_pending=1, timeout=0.1)):
+        pool = "web.work.vision_pool" if path == "/reverse-engineer" else "web.work.compute_pool"
+        with patch(pool, work.WorkPool(workers=1, max_pending=1, timeout=0.1)):
             response = client.post(path, **_request_for(path))
         assert response.status_code == 504
         assert response.json()["detail"]["error_type"] == "Timeout"
 
     def test_abandoned_work_still_counts_until_it_finishes(self, client, system, stalled):
-        pool = api.WorkPool(workers=1, max_pending=1, timeout=0.1)
-        with patch("api.compute_pool", pool):
+        pool = work.WorkPool(workers=1, max_pending=1, timeout=0.1)
+        with patch("web.work.compute_pool", pool):
             assert client.post("/generate", json={"prompt": "a"}).status_code == 504
             busy = client.post("/generate", json={"prompt": "a"})
             assert busy.status_code == 503
@@ -444,8 +446,8 @@ class TestTimeLimit:
             assert client.post("/generate", json={"prompt": "a"}).status_code == 200
 
     def test_queued_work_that_times_out_never_runs(self, client, system, stalled):
-        pool = api.WorkPool(workers=1, max_pending=2, timeout=0.1)
-        with patch("api.compute_pool", pool):
+        pool = work.WorkPool(workers=1, max_pending=2, timeout=0.1)
+        with patch("web.work.compute_pool", pool):
             statuses = [
                 client.post("/generate", json={"prompt": "a"}).status_code for _ in range(3)
             ]
@@ -475,7 +477,7 @@ class TestRejectedPrompts:
 
     @pytest.mark.parametrize("path", PROMPT_PATHS)
     def test_internal_pydantic_text_is_not_shown(self, client, system, path):
-        system.architect.design.side_effect = lambda spec: api.OracleRequest()
+        system.architect.design.side_effect = lambda spec: OracleRequest()
         response = client.post(path, json={"prompt": "xyz"})
         assert response.status_code == 400
         assert "OracleRequest" not in response.text
@@ -531,7 +533,7 @@ def diagram_reader():
         states=["q0"], alphabet=["0"], transitions={"q0": {"0": "q0"}},
         start_state="q0", accept_states=["q0"],
     )
-    with patch("api.VisionAgent") as vision, patch("api.DescriberAgent") as describer:
+    with patch("web.routers.reverse.VisionAgent") as vision, patch("web.routers.reverse.DescriberAgent") as describer:
         vision.return_value.process_image.return_value = dfa
         describer.return_value.describe.return_value = "Accepts every string of 0s."
         yield
@@ -565,7 +567,7 @@ class TestSerialisationStaysOffTheEventLoop:
 
     @pytest.mark.parametrize("path", ["/generate", "/export/json"])
     def test_the_time_limit_covers_serialisation(self, client, slow_dump, path):
-        with patch("api.compute_pool", api.WorkPool(workers=1, max_pending=1, timeout=0.1)):
+        with patch("web.work.compute_pool", work.WorkPool(workers=1, max_pending=1, timeout=0.1)):
             response = client.post(path, **_request_for(path))
         assert response.status_code == 504
 
@@ -578,8 +580,8 @@ def test_failure_after_the_time_limit_is_logged(client, system, caplog):
         raise RuntimeError("cache exploded")
 
     system.analyst.analyze.side_effect = fail_late
-    pool = api.WorkPool(workers=1, max_pending=1, timeout=0.1)
-    with patch("api.compute_pool", pool):
+    pool = work.WorkPool(workers=1, max_pending=1, timeout=0.1)
+    with patch("web.work.compute_pool", pool):
         assert client.post("/generate", json={"prompt": "a"}).status_code == 504
     assert "cache exploded" not in caplog.text
     release.set()
