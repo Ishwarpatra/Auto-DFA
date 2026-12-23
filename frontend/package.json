@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test \"src/**/*.test.js\""
+    "test": "node --test \"src/**/*.test.js\"",
+    "test:browser": "node --test --test-reporter=spec \"e2e/**/*.e2e.js\""
   },
   "dependencies": {
     "react": "^19.2.0",
@@ -23,6 +24,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
+    "playwright-core": "1.66.1",
     "vite": "^7.3.8"
   },
   "engines": {
