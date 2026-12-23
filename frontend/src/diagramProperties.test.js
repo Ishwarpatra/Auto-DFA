@@ -120,8 +120,8 @@ test("random diagrams: labels on their own arrows and clear, no arrow through an
 const UNREADABLE = {
   "hexadecimal strings divisible by 2": "E14: a label listing 8 symbols covers a state",
   "hexadecimal strings divisible by 3": "E14: labels listing many symbols lie on each other",
-  "contains 00 or divisible by 11": "NEW: an arrow runs through a state it does not connect",
-  "length is divisible by 11 and number of 1s is even": "NEW: arrows run through states they do not connect",
+  "contains 00 or divisible by 11": "E16 (open): an arrow runs through a state it does not connect",
+  "length is divisible by 11 and number of 1s is even": "E16 (open): arrows run through states they do not connect",
 };
 
 test("backend diagrams: labels on their own arrows and clear, no arrow through another state", () => {

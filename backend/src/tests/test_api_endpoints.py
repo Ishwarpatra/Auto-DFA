@@ -9,6 +9,7 @@ import importlib.util
 import random
 import re
 import runpy
+import string
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,7 +18,8 @@ from pydantic import BaseModel, ValidationError
 
 import api
 import reference
-from core.models import DFA
+from core.limits import PromptError
+from core.models import DFA, LogicSpec
 from core.repair import LLMConnectionError
 
 
@@ -202,7 +204,7 @@ def test_oracle_matches_nothing_for_a_length_that_is_not_a_number(client):
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="NEW: the oracle reads digits by their position in the request's alphabet list")
+                   reason="B11 (open): the oracle reads digits by their position in the request's alphabet list")
 def test_oracle_divisibility_does_not_depend_on_the_order_of_the_alphabet(client):
     body = client.post("/oracle/verify", json={
         "op_type": "DIVISIBLE_BY", "pattern": "3", "alphabet": ["2", "1", "0"], "test_strings": ["2", "10"],
@@ -212,7 +214,7 @@ def test_oracle_divisibility_does_not_depend_on_the_order_of_the_alphabet(client
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="NEW: for a one-symbol alphabet the oracle's examples are strings over {0,1}")
+                   reason="B11 (open): for a one-symbol alphabet the oracle's examples are strings over {0,1}")
 def test_oracle_examples_stay_inside_a_one_symbol_alphabet(client):
     body = client.post("/oracle/verify", json={"op_type": "CONTAINS", "pattern": "a", "alphabet": ["a"]}).json()
     examples = body["oracle_accept_examples"] + body["oracle_reject_examples"]
@@ -326,3 +328,53 @@ def test_running_the_file_starts_the_server_on_the_configured_address(monkeypatc
     with patch("uvicorn.run") as serve:
         runpy.run_path(api.__file__, run_name="__main__")
     assert serve.call_args.kwargs == {"host": "127.0.0.1", "port": 8040}
+
+
+# ---------------------------------------------------------------------------
+# What must never get through
+# ---------------------------------------------------------------------------
+
+def test_generate_does_not_mark_a_rejected_dfa_valid(client):
+    rejected = (False, "'1' should be accepted.")
+    with patch.object(api.app.state.system.validator, "validate", return_value=rejected):
+        body = client.post("/generate", json={"prompt": "ends with 1"}).json()
+    assert body["valid"] is False
+    assert body["message"] == "'1' should be accepted."
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong-key"}], ids=["no key", "wrong key"])
+@pytest.mark.parametrize("path,request_body", [
+    ("/export/json", {"json": {"prompt": "ends with 1"}}),
+    ("/export/dot", {"json": {"prompt": "ends with 1"}}),
+    ("/reverse-engineer", {"files": {"file": ("d.png", b"png", "image/png")}}),
+], ids=["export json", "export dot", "reverse engineer"])
+def test_refused_without_the_right_key(path, request_body, headers):
+    system = MagicMock()
+    with patch("api.API_KEY", "test-secret-key"), client_with(system), patch("api.VisionAgent") as vision, \
+            TestClient(api.app, raise_server_exceptions=False) as c:
+        response = c.post(path, headers=headers, **request_body)
+    assert response.status_code == 401
+    assert response.json()["detail"]["error_type"] == "AuthenticationError"
+    system.analyst.analyze.assert_not_called()
+    vision.assert_not_called()
+
+
+# The numbers are written out, so that moving the limit fails these.
+THIRTY_SIX = string.ascii_lowercase + string.digits
+
+
+def test_36_symbols_are_accepted_and_37_refused(client):
+    def ask(symbols):
+        return client.post("/generate", json={"prompt": "over {%s}, contains a" % ",".join(symbols)})
+
+    assert ask(THIRTY_SIX).json()["valid"] is True
+    refused = ask(THIRTY_SIX + "A")
+    assert refused.status_code == 400
+    assert "more than 36 symbols" in refused.json()["detail"]["error"]
+
+
+def test_the_builders_refuse_37_symbols_whoever_asks(client):
+    """The second check, for conditions that did not come from the prompt parser."""
+    spec = LogicSpec(logic_type="CONTAINS", target="a", alphabet=list(THIRTY_SIX + "A"))
+    with pytest.raises(PromptError, match="more than 36 symbols"):
+        api.app.state.system.architect.design(spec)
