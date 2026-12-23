@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { errorMessage } from "./apiError.js";
+import { errorMessage } from "./errors.js";
 
 const detail = (error, error_type, hint) => ({ detail: { error, error_type, hint } });
 

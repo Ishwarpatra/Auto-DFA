@@ -64,7 +64,7 @@ def test_the_browser_fixtures_are_what_the_backend_returns():
 
 
 def test_every_quick_example_in_the_app_is_answered():
-    app = (FIXTURES.parents[1] / "src" / "App.jsx").read_text(encoding="utf-8")
+    app = (FIXTURES.parents[1] / "src" / "components" / "PromptPanel.jsx").read_text(encoding="utf-8")
     block = re.search(r"EXAMPLE_PROMPTS = \[(.*?)\];", app, re.S)
     assert block, "the list of examples has moved"
     examples = re.findall(r'"([^"]+)"', block[1])
