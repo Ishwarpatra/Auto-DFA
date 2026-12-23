@@ -15,6 +15,7 @@ import { build, preview } from "vite";
 import { drawingBlocker, groupEdges } from "../src/diagramLayout.js";
 import { knownBug } from "../test-support/knownBug.js";
 import { findCutOff } from "./findCutOff.js";
+import { readDrawing } from "./readDrawing.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = fileURLToPath(new URL("./artifacts/", import.meta.url));
@@ -165,6 +166,85 @@ for (const [viewportName, prompt, reason] of KNOWN) {
     assert.deepEqual(await page.evaluate(findCutOff), []);
   });
 }
+
+// What the screen should show, worked out from the fixture without the app's code.
+function expectedDrawing({ states, start_state, accept_states, transitions }) {
+  const arrows = {};
+  for (const from of states) {
+    for (const [symbol, to] of Object.entries(transitions[from] ?? {})) (arrows[`${from} to ${to}`] ??= []).push(symbol);
+  }
+  for (const symbols of Object.values(arrows)) symbols.sort();
+  return {
+    start: start_state,
+    rings: Object.fromEntries(states.map((s) => [s, accept_states.includes(s) ? 2 : 1])),
+    arrows,
+  };
+}
+
+// Both a wide and a narrow screen: they lay the diagram out differently.
+for (const viewportName of ["full HD", "phone"]) {
+  describe(`the drawing matches the DFA, ${viewportName}`, () => {
+    let page;
+    before(async () => { page = await openPage(VIEWPORTS[viewportName]); });
+    after(async () => { await page?.close(); });
+
+    for (const [prompt, answer] of Object.entries(ANSWERS)) {
+      if (drawingBlocker(answer)) continue;
+      test(`states, accept rings, arrows, heads and labels: ${prompt}`, { timeout: 30_000 }, async () => {
+        await show(page, prompt);
+        const seen = await page.evaluate(readDrawing);
+        const want = expectedDrawing(answer.dfa);
+
+        assert.deepEqual(Object.fromEntries(seen.states.map((s) => [s.name, s.circles])), want.rings,
+          "a state has one circle, an accept state two");
+        assert.ok(seen.states.every((s) => s.nested), "an accept ring is not inside its state");
+        assert.deepEqual(seen.strayLabels, [], "labels that sit on no arrow");
+        const pairs = seen.arrows.map((a) => `${a.from} to ${a.to}`);
+        assert.equal(new Set(pairs).size, pairs.length, "two arrows join the same states the same way");
+        assert.deepEqual(Object.fromEntries(seen.arrows.map((a, i) => [pairs[i], [...a.symbols].sort()])), want.arrows,
+          "arrows (by where their ends are) and the symbols on them");
+        assert.deepEqual(pairs.filter((_, i) => !seen.arrows[i].head), [], "arrows without a head");
+        assert.deepEqual(seen.start, { to: want.start, head: true }, "the start arrow");
+      });
+    }
+  });
+}
+
+// Where the middle of the drawing is on screen, and how wide the drawing is.
+const drawingOnScreen = (page) => page.evaluate(() => {
+  const box = document.querySelector("svg.dfa-svg > g").getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: box.width };
+});
+
+describe("zoom keeps the middle of the diagram where it is", () => {
+  const CONTROLS = {
+    buttons: [(page) => page.click('[aria-label="Zoom in"]'), (page) => page.click('[aria-label="Zoom out"]')],
+    keyboard: [(page) => page.press("svg.dfa-svg", "+"), (page) => page.press("svg.dfa-svg", "-")],
+    wheel: [
+      async (page) => { await page.hover("svg.dfa-svg", { position: { x: 20, y: 20 } }); await page.mouse.wheel(0, -100); },
+      async (page) => { await page.hover("svg.dfa-svg", { position: { x: 20, y: 20 } }); await page.mouse.wheel(0, 100); },
+    ],
+  };
+  let page;
+  before(async () => { page = await openPage(VIEWPORTS.laptop); });
+  after(async () => { await page?.close(); });
+
+  for (const [control, [zoomIn, zoomOut]] of Object.entries(CONTROLS)) {
+    test(`with the ${control}`, { timeout: 30_000 }, async () => {
+      await show(page, "divisible by 5");
+      const home = await drawingOnScreen(page);
+      const zoomTo = async (step, times) => {
+        for (let i = 0; i < times; i++) { await step(page); await settle(page); }
+        const now = await drawingOnScreen(page);
+        assert.ok(Math.hypot(now.x - home.x, now.y - home.y) <= 6,
+          `the middle moved from ${home.x.toFixed(0)},${home.y.toFixed(0)} to ${now.x.toFixed(0)},${now.y.toFixed(0)}`);
+        return now.width;
+      };
+      assert.ok(await zoomTo(zoomIn, 3) > home.width * 1.5, "zooming in did not enlarge it");
+      assert.ok(await zoomTo(zoomOut, 6) < home.width * 0.7, "zooming out did not shrink it");
+    });
+  }
+});
 
 describe("after the first drawing", () => {
   let page;
