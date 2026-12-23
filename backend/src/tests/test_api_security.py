@@ -2,6 +2,8 @@
 API security tests: authentication, request limits, rate limiting and time limits.
 """
 
+import importlib.util
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -198,3 +200,42 @@ class TestKeyComparison:
                 headers={"X-API-Key": "cl\u00e9".encode("latin-1")},
             )
         assert response.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# B04: the server says clearly whether authentication is on
+# ---------------------------------------------------------------------------
+
+def _import_api_with(env):
+    """Run api.py again under a different environment, without touching `api`."""
+    spec = importlib.util.spec_from_file_location("api_env_copy", api.__file__)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(os.environ, env):
+        spec.loader.exec_module(module)
+    return module
+
+
+class TestAuthConfiguration:
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_api_key_means_unset(self, blank):
+        # docker-compose's `API_KEY=${API_KEY:-}` yields an empty string, which
+        # used to refuse every client except one sending an empty header.
+        assert _import_api_with({"API_KEY": blank}).API_KEY is None
+
+    def test_api_key_is_stripped(self):
+        assert _import_api_with({"API_KEY": "abc\n"}).API_KEY == "abc"
+
+    def test_startup_warns_when_authentication_is_off(self, system, caplog):
+        with patch("api.API_KEY", None), patch("api.DFAGeneratorSystem", return_value=system):
+            with TestClient(app):
+                pass
+        assert any(
+            r.levelname == "WARNING" and "authentication is OFF" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_no_warning_when_a_key_is_set(self, system, caplog):
+        with patch("api.API_KEY", KEY), patch("api.DFAGeneratorSystem", return_value=system):
+            with TestClient(app):
+                pass
+        assert "authentication is OFF" not in caplog.text

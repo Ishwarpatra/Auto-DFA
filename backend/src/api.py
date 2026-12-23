@@ -45,7 +45,8 @@ logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address)
 
 # --- API Key Auth (optional) ---
-API_KEY = os.environ.get("API_KEY")  # Set to enable auth; unset = disabled
+# Set API_KEY to enable auth. Unset or blank = disabled.
+API_KEY = os.environ.get("API_KEY", "").strip() or None
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -93,6 +94,11 @@ async def lifespan(app: FastAPI):
     Uses app.state for proper singleton management instead of global variables.
     """
     # Startup
+    if API_KEY is None:
+        logger.warning(
+            "API_KEY is not set: authentication is OFF and anyone who can reach "
+            "this port can use the API."
+        )
     logger.info("Initializing DFA Generator System...")
     try:
         app.state.system = DFAGeneratorSystem()
