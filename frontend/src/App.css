@@ -219,7 +219,7 @@
   align-items: center;
   justify-content: center;
   position: relative;
-  overflow: auto;
+  overflow: hidden;
   box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
@@ -243,7 +243,6 @@
 
 .canvas-empty-hint {
   font-size: 0.9rem;
-  opacity: 0.7;
 }
 
 /* ===== LOADING STATE ===== */
@@ -293,30 +292,121 @@
   font-size: 1.5rem;
 }
 
+/* Why a result is not drawn. Narrow enough to stay clear of the properties panel. */
+.canvas-notice {
+  max-width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+}
+
+.canvas-notice-detail {
+  margin-top: 8px;
+  font-family: monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ===== DFA VISUALIZATION ===== */
-.dfa-container {
+/* The SVG fills the frame; its viewBox is computed to fit the diagram into it. */
+.dfa-svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
+  user-select: none;
+  /* One finger pans the diagram instead of scrolling the page; two still zoom */
+  touch-action: pinch-zoom;
 }
 
-.dfa-container svg {
-  max-width: 100%;
-  max-height: 100%;
+/* Tracing: what is traced turns blue, everything else fades */
+.dfa-item {
+  transition: opacity 0.12s ease;
+  outline: none; /* the highlight itself shows where keyboard focus is */
 }
 
-/* Custom Mermaid Styling */
-.dfa-container .node rect,
-.dfa-container .node circle,
-.dfa-container .node ellipse {
-  stroke-width: 2px !important;
+.dfa-item:focus-visible {
+  outline: none;
 }
 
-.dfa-container .edgePath path {
-  stroke-width: 2px !important;
+.dfa-item.is-dim {
+  opacity: 0.12;
+}
+
+.dfa-arrow.is-on .dfa-edge {
+  stroke: #1d4ed8;
+  stroke-width: 4;
+}
+
+.dfa-label.is-on rect {
+  fill: #dbeafe;
+  stroke: #1d4ed8;
+  stroke-width: 3;
+}
+
+.dfa-state.is-on circle:first-child {
+  stroke: #1d4ed8;
+  stroke-width: 4;
+}
+
+.dfa-state:focus circle:first-child {
+  stroke-width: 7;
+}
+
+/* Transition table inside the properties panel */
+.transition-list {
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+
+.transition-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.transition-scroll {
+  margin-top: 8px;
+  max-height: max(96px, calc(100vh - 380px));
+  overflow: auto;
+}
+
+.transition-list table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.transition-list th {
+  position: sticky;
+  top: 0;
+  background: white;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.transition-list th,
+.transition-list td {
+  padding: 2px 8px 2px 0;
+}
+
+.transition-list tr.next-state td {
+  border-top: 1px solid var(--border-color);
+}
+
+.transition-note {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+/* Available to screen readers only */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ===== ZOOM CONTROLS ===== */
@@ -361,8 +451,9 @@
 /* ===== DFA INFO PANEL ===== */
 .dfa-info {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  /* 16px inside the frame: 24px frame margin + 2px border */
+  top: 42px;
+  right: 42px;
   background: rgba(255, 255, 255, 0.95);
   border: 1px solid var(--border-color);
   border-radius: 10px;
@@ -381,6 +472,7 @@
 }
 
 .dfa-info-item {
+  gap: 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -398,6 +490,9 @@
 }
 
 .dfa-info-value {
+  max-width: 180px;
+  overflow-wrap: anywhere;
+  text-align: right;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -412,6 +507,20 @@
 
 /* ===== RESPONSIVE ===== */
 @media (max-width: 768px) {
+  /* Stacked layout: the page scrolls, so the diagram is not stuck below the fold */
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+  }
+
+  .app-container {
+    height: auto;
+    min-height: 100vh;
+    width: 100%;
+    overflow: visible;
+  }
+
   .sidebar {
     width: 100%;
     height: auto;
@@ -424,11 +533,28 @@
   }
 
   .canvas-container {
-    /* Ensure minimum viewport height for diagram canvas in stacked mobile layout */
-    min-height: 60vh;
+    flex: none;
   }
 
   .canvas-frame {
+    flex: none;
+    height: 65vh;
     margin: 12px;
+  }
+
+  .transition-scroll {
+    max-height: 50vh;
+  }
+
+  /* Below the diagram instead of on top of it */
+  .dfa-info {
+    position: static;
+    margin: 0 12px 12px;
+  }
+
+  .zoom-controls {
+    flex-direction: row;
+    bottom: 8px;
+    left: 8px;
   }
 }

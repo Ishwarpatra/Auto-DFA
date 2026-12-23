@@ -8,13 +8,13 @@
   --border-color: #e0e0e0;
   --text-primary: #333333;   /* High-contrast primary text */
   --text-secondary: #666666; /* Secondary body text */
-  --text-muted: #767676;     /* Muted labels (meets WCAG AA 4.5:1) */
+  --text-muted: #6b6b6b;     /* Muted labels, 4.5:1 or better on every background here */
 
   /* Accent Colors */
   --accent-primary: #4a90d9;   /* UI borders and graphic accents */
   --accent-text: #2878c8;      /* High-contrast interactive text */
   --accent-secondary: #e8eb35;
-  --accent-success: #27ae60;
+  --accent-success: #1e7e46;
   --accent-warning: #f39c12;
 
   /* Semantic feedback */
