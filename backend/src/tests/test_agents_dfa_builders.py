@@ -348,16 +348,13 @@ class TestArchitectAgentAtomicBuilders:
         with pytest.raises(ValueError):
             agent._build_atomic_dfa("UNKNOWN_TYPE", "test", ["0", "1"])
 
-    def test_build_atomic_exception_returns_rejecting_dfa(self):
-        """Test _build_atomic_dfa returns rejecting DFA on exception."""
+    def test_build_atomic_failure_raises(self):
+        """A failed build raises: a reject-all DFA would be wrong, and would be cached."""
         agent = ArchitectAgent(model_name="test")
         
         # DIVISIBLE_BY with invalid target should trigger exception handling
-        result = agent._build_atomic_dfa("DIVISIBLE_BY", "invalid", ["0", "1"])
-        
-        assert result is not None
-        result_dict = dict(result)
-        assert "states" in result_dict
+        with pytest.raises(ValueError):
+            agent._build_atomic_dfa("DIVISIBLE_BY", "invalid", ["0", "1"])
 
 
 # ============== ArchitectAgent Design Method Tests ==============

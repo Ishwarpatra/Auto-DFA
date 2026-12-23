@@ -174,8 +174,9 @@ class DFAGeneratorSystem:
         # 3. Validate
         is_valid, error_msg = self.validator.validate(dfa_obj, spec)
 
-        # 4. Attempt repair if validation failed
-        if not is_valid:
+        # 4. Attempt repair if validation failed. An unverified spec gives the
+        # repair nothing to be checked against.
+        if not is_valid and getattr(spec, "unverified", False) is not True:
             logger.warning(f"Initial validation failed: {error_msg}")
             logger.info("Attempting LLM-based repair...")
             

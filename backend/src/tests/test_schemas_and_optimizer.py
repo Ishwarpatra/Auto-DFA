@@ -249,7 +249,9 @@ class TestProductAndRepairCoverage:
             assert engine.repair_with_llm(spec, "Some error") is None
 
         # 3. Successful repair validated
-        valid_json = '{"states": ["q0", "q1"], "start_state": "q0", "accept_states": ["q1"], "transitions": {"q0": {"0": "q1", "1": "q0"}, "q1": {"0": "q1", "1": "q1"}}}'
+        # "starts with 0": a leading 1 has to lead to a dead state. The reply used
+        # here before looped on 1, which is "contains 0".
+        valid_json = '{"states": ["q0", "q1", "q2"], "start_state": "q0", "accept_states": ["q1"], "transitions": {"q0": {"0": "q1", "1": "q2"}, "q1": {"0": "q1", "1": "q1"}, "q2": {"0": "q2", "1": "q2"}}}'
         with patch.object(engine, "_call_ollama", return_value=valid_json):
             repaired = engine.repair_with_llm(spec, "Some error", validator_instance=DeterministicValidator())
             assert repaired is not None

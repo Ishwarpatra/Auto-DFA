@@ -127,8 +127,9 @@ def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -
         rand_len = random.randint(0, 15)
         candidates.append("".join(random.choice(alphabet) for _ in range(rand_len)))
 
-    # 3. Precise categorization
-    for s in list(dict.fromkeys(candidates)):
+    # 3. Precise categorization. A numeric target such as "8" is added above as a
+    # candidate string, but it is one only if the alphabet has its symbols.
+    for s in [c for c in dict.fromkeys(candidates) if set(c) <= set(alphabet)]:
         if check_condition(s, op_type, pattern, alphabet):
             accept.append(s)
         else:
@@ -373,7 +374,7 @@ class CompositeOracleSolver:
                 op1, pat1, alpha1, op2, pat2, alpha2
             )
             # For AND reject, need to fail at least one condition
-            reject1, _ = get_oracle_strings(op1, pat1, alpha1)
+            _, reject1 = get_oracle_strings(op1, pat1, alpha1)
             _, reject2 = get_oracle_strings(op2, pat2, alpha2)
             # Use reject strings from either side (they fail at least one)
             reject = reject2[:2] if reject2 else reject1[:2]

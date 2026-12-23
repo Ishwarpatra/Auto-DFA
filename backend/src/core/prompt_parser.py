@@ -1,0 +1,1100 @@
+"""
+Strict English-to-LogicSpec parser.
+
+Every word of the request has to be accounted for. A request that is only partly
+understood raises an error, because a DFA built from part of a sentence is a wrong
+answer that looks right.
+
+Order of work: hide quoted patterns, take out alphabet declarations, unify
+phrasings, strip the lead-in, split on "and"/"or", then require each clause to
+match one rule completely.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+
+from .limits import (
+    MAX_ALPHABET, MAX_CONDITIONS, MAX_NUMBER, MAX_PATTERN_LENGTH, MAX_PRODUCT_CELLS, MAX_PROMPT_LENGTH,
+    PromptError, check_spec,
+)
+from .models import LogicSpec
+from .validator import DeterministicValidator
+
+
+class NotUnderstood(PromptError):
+    """Some part of the request matched no rule."""
+
+
+_EXAMPLES = ("Try wording such as \"ends with 01\", \"does not contain 11\", "
+             "\"even number of 1s\", \"length at least 3\" or \"divisible by 3\".")
+
+NAMED_ALPHABETS = {
+    "binary": "01",
+    "ternary": "012",
+    "three-symbol": "012",
+    "decimal": "0123456789",
+    "ten-digit": "0123456789",
+    "hexadecimal": "0123456789abcdef",
+    "hex": "0123456789abcdef",
+    "sixteen-digit": "0123456789abcdef",
+}
+_NAMES = "|".join(sorted(NAMED_ALPHABETS, key=len, reverse=True))
+
+_NUMBER_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "once": 1, "twice": 2,
+}
+
+
+def _fail(message: str) -> None:
+    raise PromptError(message)
+
+
+# ---------------------------------------------------------------------------
+# Text preparation
+# ---------------------------------------------------------------------------
+
+def _sub(pattern: str, repl, text: str) -> str:
+    return re.sub(pattern, repl, text, flags=re.IGNORECASE)
+
+
+def _tidy(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _expand_contractions(text: str) -> str:
+    text = text.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}))
+    text = _sub(r"\b(do|does|did|is|are|was|were|has|have|had|must|should|would|could|need)n'?t\b", r"\1 not", text)
+    text = _sub(r"\b(?:can't|cannot)\b", "can not", text)
+    text = _sub(r"\bwon't\b", "will not", text)
+    # Possessives are not opening quotes: "the string's length", "zero's".
+    text = _sub(r"\b(?:(?:the|a|an|each) )?(?:string|word|input)'s\b", "the", text)
+    text = _sub(r"\b(zero|one|letter|symbol|digit|bit)'s\b", r"\1s", text)
+    # "1's" and "a's" are plurals, not opening quotes.
+    return _sub(r"(?<![\w'\"])([0-9a-z])'s\b", r"\1s", text)
+
+
+def _hide_quotes(text: str) -> Tuple[str, List[str]]:
+    """Replace each quoted pattern by a marker so its contents are never read as words."""
+    quoted: List[str] = []
+
+    def keep(match):
+        content = match.group(2)
+        if not re.fullmatch(r"[0-9A-Za-z]+", content):
+            _fail("A quoted pattern can only contain letters and digits.")
+        if len(content) > MAX_PATTERN_LENGTH:
+            _fail(f"Patterns longer than {MAX_PATTERN_LENGTH} symbols are not supported.")
+        quoted.append(content)
+        return f"\u00a7{len(quoted) - 1}\u00a7"
+
+    text = re.sub(r"(['\"`])([^'\"`]*)\1", keep, text)
+    if re.search(r"['\"`]", text):
+        raise NotUnderstood("A quotation mark is not closed.")
+    return text, quoted
+
+
+def _restore(text: str, quoted: List[str]) -> str:
+    return re.sub(r"\u00a7(\d+)\u00a7", lambda m: f"'{quoted[int(m.group(1))]}'", text)
+
+
+def _take_alphabets(text: str, quoted: List[str]) -> Tuple[str, List[List[str]]]:
+    """Remove alphabet declarations from the text and return them."""
+    declared: List[List[str]] = []
+
+    def braces(match):
+        symbols = [s for s in re.split(r"[,\s]+", _restore(match.group(1), quoted).replace("'", "")) if s]
+        if not symbols or any(not re.fullmatch(r"[0-9A-Za-z]", s) for s in symbols):
+            _fail("An alphabet must list single letters or digits, for example {a,b,c}.")
+        declared.append(list(dict.fromkeys(symbols)))
+        return " "
+
+    def named(match):
+        declared.append(list(NAMED_ALPHABETS[match.group("name").lower()]))
+        return " "
+
+    def of_symbols(match):
+        if re.search(r"\b(?:start|end|begin|contain|includ|with|has|have)", match["lead"], re.I):
+            return match.group(0)
+        symbols = [match["x"], match["y"]] if match["x"] else ["0", "1"]
+        declared.append(list(dict.fromkeys(symbols)))
+        return match["lead"] + match["noun"]
+
+    text = _sub(
+        r"^(?P<lead>(?:[a-z]+ )*?)(?P<noun>strings?|words?) (?:of|consisting of|made (?:up )?of|composed of) "
+        r"(?:the (?:symbols|letters|digits) )?(?:(?P<x>[0-9a-z])'?s and (?P<y>[0-9a-z])'?s|0 and 1),?"
+        r"(?=$| (?:that|which|with|where|in which|starting|ending|containing|having|beginning|of)\b)",
+        of_symbols, text)
+    text = _sub(
+        r"(?:\b(?:for|in)\s+(?:all\s+)?strings?\s+)?(?:\b(?:over|on|using|with|in|for)\s+)?"
+        r"(?:(?:the|an?)\s+)?(?:input\s+)?(?:(?:alphabet|sigma|\u03a3)\s*(?:is\s+|of\s+|=\s*)?)?"
+        r"\{([^{}]*)\}\s*,?", braces, text)
+    header = rf"(?P<name>{_NAMES})(?:\s+(?:strings|system|alphabet|digits?|numbers?))?"
+    text = _sub(rf"\b(?:in|for|over|on|using)\s+(?:(?:the|an?)\s+)?(?:in\s+)?{header}\s*,", named, text)
+    text = _sub(rf"\b(?:over|on|using)\s+(?:(?:the|an?)\s+)?(?P<name>{_NAMES})\s+alphabet\b", named, text)
+    text = _sub(rf"\s+in\s+(?P<name>{_NAMES})$", named, text)
+    return _tidy(text), declared
+
+
+_NUM = r"(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)"
+
+
+_COMPARISONS = {
+    ">=": "at least", "=>": "at least", "\u2265": "at least",
+    "<=": "at most", "=<": "at most", "\u2264": "at most",
+    "=": "is", "==": "is", "!=": "is not", "\u2260": "is not",
+    ">": "more than", "<": "fewer than",
+}
+
+
+def _comparison(match) -> str:
+    symbols = re.sub(r"\s", "", match.group(0))
+    if symbols not in _COMPARISONS:
+        _fail(f"The comparison '{symbols[:10]}' is not supported. Use =, <, >, <= or >=.")
+    return f" {_COMPARISONS[symbols]} "
+
+
+_VERB_BEFORE = r"\b(?:with|without|excluding|contains?|containing|includes?|including|has|have|having) $"
+# "3 or more characters" is about the length, and "consecutive" has its own rule.
+_NOT_A_SYMBOL_COUNT = (r" consecutive\b"
+                       r"| (?:characters?|symbols?|letters?|digits?|bits?)(?=$| and\b| or\b| long\b| in length\b)")
+
+
+def _count_range(comparison: str):
+    """"two or more 1s" after "with" counts them; on its own it can mean 111..."""
+    def rewrite(match):
+        if not (re.search(_VERB_BEFORE, match.string[:match.start()], re.I)
+                or re.match(_NOT_A_SYMBOL_COUNT, match.string[match.end():], re.I)):
+            _fail(f"\"{match[0][:20]}\" needs \"with\" or \"containing\" before it: on its own it can mean strings "
+                  f"made only of that symbol, which is not supported.")
+        return f"{comparison} {match[1]}"
+    return rewrite
+
+
+def _unify_phrasing(text: str) -> str:
+    """Rewrite equivalent wordings to one form. Meaning must not change here."""
+    text = re.sub(r"[<>=!\u2260\u2264\u2265](?:\s*[<>=!\u2260\u2264\u2265])*", _comparison, text)
+    text = _sub(r"%", " mod ", text)
+    text = _tidy(text)
+    # "longer than 3" is about the length, so the word "length" is kept.
+    for words, meaning in (("(?:no|not) longer", "at most"), ("(?:no|not) shorter", "at least"),
+                           ("longer", "more than"), ("shorter", "fewer than")):
+        text = _sub(rf"\b(?:length(?: is)? )?(?:(?:is|are) )?{words} than(?= {_NUM}\b)",
+                    f"length {meaning}", text)
+    for words, meaning in (("more|greater|longer", "at least"), ("less|fewer|shorter", "at most")):
+        text = _sub(rf"\b(length(?: of| is)?) ({_NUM}) or (?:{words})(?=$| and\b)", rf"\1 {meaning} \2", text)
+    text = _sub(r"\b(even|odd)[- ]length(?:ed)? (strings?|words?)\b", r"\2 of \1 length", text)
+    text = _sub(r"\blength of (?:the|each|a|an) (?:input )?(?:string|word|input)\b", "length", text)
+    text = _sub(r"\b((?:number|count) of \S+) (?:in|of) (?:the|each|a|an) (?:input )?(?:string|word|input)\b"
+                r"(?= (?:is|mod)\b| and\b| or\b|$)", r"\1", text)
+    text = _sub(r"\b(contains?|containing|includes?|including|has|have|having|with) both "
+                r"(?=(?:(?:a|an|the) )?\S+ and )", r"\1 ", text)
+    text = _sub(r"\b(with|in|contains?|containing|includes?|including) either (?=\S+ or )", r"\1 ", text)
+    text = _sub(r"\bmodulo\b", "mod", text)
+    text = _sub(r"\bequals\b|\bequal to\b(?= \d)", "is", text)
+    text = _sub(r"\bis is\b", "is", text)
+    # "contains 00 as a substring" is "contains substring 00"
+    text = _sub(r"(?<!start )(?<!starts )(?<!starting )(?<!begin )(?<!begins )(?<!beginning )(?<!end )(?<!ends )"
+                r"(?<!ending )\b(contains?|containing|includes?|including|has|have|having|with|without|excluding)( no)? "
+                r"(\u00a7\d+\u00a7|[0-9]+|[abc]+) as (?:a )?sub-?string\b", r"\1\2 substring \3", text)
+    # "the number of 1s is 2 or more": the number is named, so this can only compare it
+    for words, meaning in (("more", "at least"), ("less|fewer", "at most")):
+        text = _sub(rf"\b(number of \S+ (?:is )?)({_NUM}) or (?:{words})(?=$| and\b| or\b)",
+                    rf"\1{meaning} \2", text)
+    text = _sub(r"\bgreater than or is\b|\bgreater than or equal to\b", "at least", text)
+    text = _sub(r"\b(?:less|fewer) than or is\b|\b(?:less|fewer) than or equal to\b", "at most", text)
+    text = _sub(r"\b(?:no|not) more than\b", "at most", text)
+    text = _sub(r"\b(?:no|not) (?:less|fewer) than\b", "at least", text)
+    text = _sub(r"\bgreater than\b|\blonger than\b", "more than", text)
+    text = _sub(r"\bshorter than\b|\bless than\b", "fewer than", text)
+    text = _sub(r"\blonger\b(?= than)", "more", text)
+    unit = r"(?= (?:consecutive|characters?|symbols?|letters?|digits?|bits?|occurrences?|ones?\b|zeroe?s?\b|\u00a7|[0-9a-z]'?s?\b))"
+    text = _sub(rf"(?<!least )(?<!most )\b({_NUM}) or more\b{unit}", _count_range("at least"), text)
+    text = _sub(rf"(?<!least )(?<!most )\b({_NUM}) or (?:fewer|less)\b{unit}", _count_range("at most"), text)
+    # Ranges contain "and", so they are folded into one token before splitting.
+    text = _sub(rf"\b(?:between|from) ({_NUM}) (?:and|to) ({_NUM})\b", r"<\1:\2>", text)
+    text = _sub(r"\b(?:in )?(?:the )?range \[ ?(\d+) ?, ?(\d+) ?\]", r"<\1:\2>", text)
+    text = _sub(r"\bbut not\b", "and not", text)
+    text = _sub(r",? \bbut\b ", " and but ", text)
+    text = _sub(r", ?(and|or)\b", r" \1", text)
+    return _tidy(text)
+
+
+_LEAD_IN = (
+    r"^(?:please )?"
+    r"(?:(?:design|construct|build|create|make|generate|draw|write|give me|show me|i want|i need)\b ?)?"
+    r"(?:(?:a |an |the )?(?:minimal |deterministic |complete )?"
+    r"(?:dfa|deterministic finite automaton|finite automaton|finite state machine|automaton|state machine|machine)\b,? ?)?"
+    r"(?:(?:that|which|to|for)\b ?)?"
+    r"(?:(?:accepts?|accepting|recogni[sz]es?|recogni[sz]ing|matches|matching)\b ?)?"
+    r"(?:only )?"
+    r"(?:(?:the )?(?:language|set) )?"
+    r"(?:(?:consisting )?of (?=(?:(?:all|the|every|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
+    r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?|multiples of)\b))?"
+)
+
+_VERB_WITH = r"(?:starts?|starting|begins?|beginning|initiates?|initiating|ends?|ending|terminates?|terminating) (?:with|in)\b"
+
+_SUBJECT = (
+    r"^(?:(?:all|the|every|each|any|those|a|an) )*"
+    r"(?:(?P<base>binary|ternary|decimal|hexadecimal|hex) )?"
+    r"(?:(?P<noun>strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?)(?![\w-]) ?)?"
+    r"(?:(?:that|which|where|whose|such that|in which) )?"
+    r"(?:(?:the )?(?:strings?|inputs?|words?|it|they) )?"
+    r"(?:(?:the|its) )?"
+)
+
+
+def _prefix_of(pattern: str, text: str) -> "re.Match[str]":
+    """Match a pattern whose parts are all optional, so that it always matches."""
+    match = re.match(pattern, text, re.I)
+    if match is None:
+        raise NotUnderstood("The request could not be read.")
+    return match
+
+
+# ---------------------------------------------------------------------------
+# Clauses
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Atom:
+    kind: str                      # STARTS, ENDS, CONTAINS, ... or a BARE_* placeholder
+    negated: bool = False
+    pattern: str = ""              # pattern or counted symbol
+    low: Optional[int] = None
+    high: Optional[int] = None
+    base: Optional[str] = None     # alphabet implied by "binary numbers ..."
+    cmp: Optional[str] = None      # the comparison word of a count, "at least" etc.
+    explicit_not: bool = False     # the wording said "not", "no", "without" ...
+    prep: bool = False             # "starts with" / "ends in": "with X" can continue it
+    weak: Optional[str] = None     # "with X" / "has X": may continue an earlier verb
+    unit: Optional[str] = None     # "the same letter", "the same symbol"
+    decimal_value: bool = False    # "decimal" described the number, no base was given
+    noun: str = ""                 # "substring", "letter" ... written before the pattern
+    article: bool = False          # a bare object written as "a 11"
+    loose_run: bool = False        # "consecutive 'ab'" without saying how many times
+    # How the clause was worded. A later clause may only leave out what this settles.
+    verb: str = ""                 # the verb it starts with, "" if it has none
+    form: str = ""                 # "named" (number of 1s), "listed" (two 1s), "adjective" (even number of 1s)
+    names_value: bool = False      # it says whose divisibility it means
+    own_subject: bool = False      # it names strings of its own: "or strings with ..."
+    leading_not: bool = False      # it was negated by a "not" or "never" in front
+
+
+# "is" is a word, never the plural of the letter i.
+_SYM = r"(?!is\b)(?P<sym>\u00a7\d+\u00a7|zeroe?(?=s)|zero|one|[0-9A-Za-z])(?:'?s)?"
+# Unquoted patterns are limited to digits and short a/b/c runs, so that ordinary
+# words ("vowel", "even") are never taken for a pattern.
+_PAT = r"(?P<pat>\u00a7\d+\u00a7|zero|one|[0-9]+|[abc]+|[A-Za-z])"
+_ART = r"(?:(?:a|an|the) )?"
+_NOUN = r"(?:(?:substring|sub-string|subsequence of consecutive symbols|pattern|string|symbol|letter|character|digit|bit) )?"
+_CMP = r"(?P<cmp>exactly|at least|at most|more than|fewer than)"
+_N = rf"(?P<n>{_NUM})"
+_HAVE = r"(?:(?:contains?|containing|has|have|having|with|of) )?"
+_UNIT = r"(?:characters?|symbols?|letters?|digits?|bits?|chars?)"
+_RANGE = r"<(?P<lo>\w+):(?P<hi>\w+)>"
+_PLURAL = r"(?!is\b)(?P<sym>\u00a7\d+\u00a7|zeroe?|one|[0-9A-Za-z])'?s"
+_SAME = r"(?:ends?|ending) (?:with |in )?(?:the )?same (?P<unit>symbol|letter|character|digit|bit)"
+_MULTIPLE = r"(?:evenly )?(?:divisible by|(?:a )?multiples? of)"
+_CONTAINS_VERB = r"(?:contains?|containing|includes?|including|has|have|having|with)"
+_START_VERB = (
+    r"(?:(?:starts?|starting|begins?|beginning|initiates?|initiating)(?: (?:with|in))?"
+    r"|(?:(?:has|have|having|with) (?:the |a )?)?prefix(?:ed (?:by|with))?"
+    r"|left-anchored by|first (?:symbol|letter|character|digit|bit) is)"
+)
+_END_VERB = (
+    r"(?:(?:ends?|ending|terminates?|terminating)(?: (?:with|in))?"
+    r"|(?:(?:has|have|having|with) (?:the |a )?)?suffix(?:ed (?:by|with))?"
+    r"|right-anchored by|last (?:symbol|letter|character|digit|bit) is)"
+)
+
+
+def _form(text: str) -> str:
+    """Which way a count is worded. Only the same wording can be left out next time."""
+    verb = rf"(?:{_CONTAINS_VERB} )?"
+    if re.match(rf"{verb}(?:(?:a|an|the) )?(?:(?:number|count|amount|quantity) of|# of)\b", text, re.I):
+        return "named"
+    if re.match(rf"{verb}{_CMP} {_N} ", text, re.I):
+        return "listed"
+    if re.match(rf"{verb}(?:an? )?(?:even|odd) (?:number|count|amount|quantity) of\b", text, re.I):
+        return "adjective"
+    return ""
+
+
+class _Clause:
+    def __init__(self, quoted: List[str]):
+        self.quoted = quoted
+
+    # -- helpers ----------------------------------------------------------
+    def text_of(self, token: str) -> str:
+        marker = re.fullmatch(r"\u00a7(\d+)\u00a7", token)
+        if marker:
+            return self.quoted[int(marker.group(1))]
+        word = token.lower()
+        if word in ("zero", "zeroe", "one"):
+            return "1" if word == "one" else "0"
+        return token
+
+    def symbol(self, token: str) -> str:
+        value = self.text_of(token)
+        if len(value) != 1:
+            _fail(f"Counting '{value}' is not supported; only single symbols can be counted.")
+        return value
+
+    @staticmethod
+    def number(token: str) -> int:
+        value = _NUMBER_WORDS.get(token.lower())
+        if value is None:
+            if not token.isdigit():
+                raise NotUnderstood(f"'{token[:20]}' is not a number.")
+            value = int(token)
+        if value > MAX_NUMBER:
+            _fail(f"Numbers above {MAX_NUMBER} are not supported.")
+        return value
+
+    def bounds(self, cmp: Optional[str], value: int) -> Tuple[Optional[int], Optional[int]]:
+        cmp = (cmp or "exactly").lower()
+        if cmp == "at least":
+            return value, None
+        if cmp == "at most":
+            return None, value
+        if cmp == "more than":
+            return value + 1, None
+        if cmp == "fewer than":
+            if value == 0:
+                _fail("Nothing can be fewer than zero.")
+            return None, value - 1
+        return value, value
+
+    def span(self, match) -> Tuple[int, int]:
+        low, high = self.number(match["lo"]), self.number(match["hi"])
+        if low > high:
+            _fail(f"The range {low} to {high} is empty.")
+        return low, high
+
+    def mod(self, kind: str, divisor: str, remainder: str, symbol: Optional[str] = None) -> Atom:
+        k, r = self.number(divisor), self.number(remainder)
+        if k == 0:
+            _fail("A remainder modulo 0 is not defined.")
+        if r >= k:
+            _fail(f"A remainder after dividing by {k} must be smaller than {k}.")
+        return Atom(kind, pattern=symbol or "", low=r, high=k)
+
+    def affix(self, kind: str, match) -> Atom:
+        found = match.groupdict()
+        return Atom(kind, pattern=self.text_of(match["pat"]), noun=(found.get("noun") or "").strip().lower(),
+                    article=bool(found.get("art")))
+
+    # -- rules ------------------------------------------------------------
+    def rules(self):
+        """(regex, builder) pairs. A clause must match one regex completely."""
+        parity = r"(?P<p>even|odd)"
+        length = r"(?:(?:a|the) )?(?:length|len)"
+        number_of = r"(?:(?:a|an|the) )?(?:number|count|amount|quantity) of"
+        count_of = rf"(?:{number_of} |# of )?{_SYM}(?: count)?"
+
+        def length_atom(m, low=None, high=None):
+            if low is None and high is None:
+                low, high = self.bounds(m.groupdict().get("cmp"), self.number(m["n"]))
+            return Atom("LENGTH", low=low, high=high)
+
+        def count_atom(m, low=None, high=None):
+            if m.string.lower().startswith("of "):
+                _fail("\"of\" before a count can mean strings made only of that symbol. Say \"with\" or "
+                      "\"containing\" to count it.")
+            if low is None and high is None:
+                low, high = self.bounds(m.groupdict().get("cmp"), self.number(m["n"]))
+            if low == 0 and high is None and not re.match(_CONTAINS_VERB, m.string, re.I):
+                _fail("\"At least 0\" without \"with\" or \"containing\" can mean strings made only of that symbol, "
+                      "which is not supported.")
+            return Atom("COUNT", pattern=self.symbol(m["sym"]), low=low, high=high, cmp=m.groupdict().get("cmp"))
+
+        def times(m):
+            word = m.groupdict().get("w")
+            value = self.number(word or m["n"])
+            return count_atom(m, *self.bounds(m["cmp"], value))
+
+        def divisible(m):
+            k = self.number(m["n"])
+            if k == 0:
+                _fail("Divisibility by 0 is not defined.")
+            return Atom("DIVISIBLE", low=k, base=m.groupdict().get("nbase"))
+
+        def consecutive(m):
+            written = m.groupdict().get("pat") or m["sym"]
+            pattern = self.text_of(written)
+            times_in_a_row = self.number(m["run"] or "two")
+            if len(pattern) > 1 and len(set(pattern)) == 1:
+                _fail(f"'consecutive {pattern}' is ambiguous. Say \"does not contain {pattern}\" or name one symbol.")
+            if times_in_a_row < 2 or times_in_a_row * len(pattern) > MAX_PATTERN_LENGTH:
+                _fail("This run of consecutive symbols is not supported.")
+            if len(pattern) > 1 and not written.startswith("\u00a7"):
+                _fail(_substring_or_run(pattern))
+            return Atom("CONSECUTIVE", pattern=pattern * times_in_a_row, loose_run=len(pattern) > 1 and not m["run"])
+
+        def bare_bound(m):
+            low, high = self.bounds(m["cmp"], self.number(m["n"]))
+            return Atom("BARE_BOUND", low=low, high=high)
+
+        return [
+            # length
+            (rf"{_HAVE}{length}(?: of)?(?: is)?(?: {_CMP})? {_N}(?: {_UNIT})?", length_atom),
+            (rf"{_HAVE}(?:(?:a|the) )?(?:minimum|min) length(?: of| is)? {_N}(?: {_UNIT})?",
+             lambda m: length_atom(m, low=self.number(m["n"]))),
+            (rf"{_HAVE}(?:(?:a|the) )?(?:maximum|max) length(?: of| is)? {_N}(?: {_UNIT})?",
+             lambda m: length_atom(m, high=self.number(m["n"]))),
+            (rf"{_HAVE}{_CMP} length {_N}", length_atom),
+            (rf"(?:is )?{_HAVE}{_CMP} {_N} {_UNIT}(?: long| in length)?", length_atom),
+            (rf"(?:is )?{_HAVE}{_N} {_UNIT} (?:long|in length)", length_atom),
+            (rf"{_HAVE}{length}(?: of)?(?: is)? {_RANGE}(?: {_UNIT})?",
+             lambda m: length_atom(m, *self.span(m))),
+            (rf"(?:is )?{_HAVE}{_RANGE} {_UNIT}(?: long| in length)?",
+             lambda m: length_atom(m, *self.span(m))),
+            (rf"{_HAVE}(?:an? )?{parity} length",
+             lambda m: Atom("LENGTH_MOD", low=int(m["p"].lower() == "odd"), high=2)),
+            (rf"{_HAVE}{length}(?: is)? {parity}",
+             lambda m: Atom("LENGTH_MOD", low=int(m["p"].lower() == "odd"), high=2)),
+            (rf"{_HAVE}(?:an? )?{parity} number of {_UNIT}",
+             lambda m: Atom("LENGTH_MOD", low=int(m["p"].lower() == "odd"), high=2)),
+            (rf"{_HAVE}{length}(?: is)? {_MULTIPLE} {_N}",
+             lambda m: self.mod("LENGTH_MOD", m["n"], "0")),
+            (rf"{_HAVE}{length} mod (?P<k>\d+)(?: is)? (?P<r>\d+)",
+             lambda m: self.mod("LENGTH_MOD", m["k"], m["r"])),
+            # counting one symbol
+            (rf"{_HAVE}(?:an? )?{parity} (?:number|count|amount|quantity) of {_SYM}",
+             lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
+            (rf"{_HAVE}{number_of} {_SYM}(?: is)? {parity}",
+             lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
+            (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_MULTIPLE} {_N}",
+             lambda m: self.mod("COUNT_MOD", m["n"], "0", self.symbol(m["sym"]))),
+            (rf"{_HAVE}{count_of} mod (?P<k>\d+)(?: is)? (?P<r>\d+)",
+             lambda m: self.mod("COUNT_MOD", m["k"], m["r"], self.symbol(m["sym"]))),
+            (rf"{_HAVE}{number_of} {_SYM}(?: is)?(?: {_CMP})? {_N}", count_atom),
+            (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_RANGE}",
+             lambda m: count_atom(m, *self.span(m))),
+            (rf"{_HAVE}{_CMP} {_N} (?:(?:occurrences?|copies) of )?{_ART}{_NOUN}{_SYM}", count_atom),
+            (rf"{_HAVE}{_N} (?:occurrences?|copies) of {_ART}{_NOUN}{_SYM}",
+             lambda m: (_fail("Say \"exactly\", \"at least\" or \"at most\" before the number."))),
+            (rf"{_HAVE}{_RANGE} (?:(?:occurrences?|copies) of )?{_ART}{_NOUN}{_SYM}",
+             lambda m: count_atom(m, *self.span(m))),
+            (rf"{_CONTAINS_VERB} {_ART}{_NOUN}{_SYM} {_CMP} (?:{_N} times|(?P<w>once|twice))", times),
+            # divisibility of the value
+            (rf"(?:(?:is|are) )?(?:(?:represents?|representing|encodes?|encoding) )?"
+             rf"(?:(?:a|an|the) )?(?:(?P<nbase>binary|ternary|decimal|hexadecimal|hex) )?"
+             rf"(?:(?:numbers?|integers?|values?) )?(?:(?:that|which) )?(?:(?:is|are) )?{_MULTIPLE} {_N}",
+             divisible),
+            # product of the digits
+            (rf"(?:(?:have|has|having|with) )?(?:(?:a|an|the) )?product(?: of (?:(?:the|all|its) )?(?:digits|symbols))?"
+             rf"(?: is)? {parity}",
+             lambda m: Atom("PRODUCT", low=int(m["p"].lower() == "odd"))),
+            (rf"(?:(?:have|has|having|with) )?(?:(?:a|an) )?{parity} product(?: of (?:(?:the|all|its) )?(?:digits|symbols))?",
+             lambda m: Atom("PRODUCT", low=int(m["p"].lower() == "odd"))),
+            # runs
+            (rf"(?:{_CONTAINS_VERB} )?(?:any )?(?:at least )?(?:(?P<run>two|three|2|3) )?"
+             rf"(?:consecutive|adjacent) (?:{_PAT}|{_SYM})", consecutive),
+            (rf"(?:{_CONTAINS_VERB} )?(?:any )?(?:at least )?(?P<run>two|three|2|3) {_SYM} in a row", consecutive),
+            # first and last symbol equal
+            (rf"{_SAME}", lambda m: Atom("BARE_SAME", unit=m["unit"].lower())),
+            (rf"{_SAME} (?:that |as )?(?:it )?(?:starts?|begins?)(?: with)?",
+             lambda m: Atom("SAME_ENDS", unit=m["unit"].lower())),
+            # prefix, suffix, substring
+            (rf"{_START_VERB} {_ART}(?P<noun>{_NOUN}){_PAT}", lambda m: self.affix("STARTS", m)),
+            (rf"{_END_VERB} {_ART}(?P<noun>{_NOUN}){_PAT}", lambda m: self.affix("ENDS", m)),
+            (rf"{_CONTAINS_VERB} (?:any )?{_ART}{_NOUN}{_PAT}", lambda m: self.affix("CONTAINS", m)),
+            (rf"{_CONTAINS_VERB} (?:any )?{_SYM}",
+             lambda m: Atom("CONTAINS", pattern=self.symbol(m["sym"]))),
+            # fragments that borrow their other half from a neighbouring clause
+            (r"(?:starts?|starting|begins?|beginning)", lambda m: Atom("BARE_START")),
+            (r"(?:ends?|ending)", lambda m: Atom("BARE_END")),
+            (rf"{_CMP} {_N}", bare_bound),
+            (rf"(?P<art>(?:(?:a|an|the) )?)(?P<noun>{_NOUN}){_PAT}", lambda m: self.affix("BARE_OBJECT", m)),
+            (rf"{_N} {_PLURAL}",
+             lambda m: Atom("BARE_COUNT", pattern=self.symbol(m["sym"]), low=self.number(m["n"]))),
+            (rf"{_ART}{_PLURAL}", lambda m: Atom("BARE_PLURAL", pattern=self.symbol(m["sym"]))),
+        ]
+
+    # -- one clause -------------------------------------------------------
+    def parse(self, clause: str) -> Atom:
+        original = clause
+
+        everything = re.fullmatch(
+            r"(?:all|any|every) (?:possible )?(?:(binary|ternary|decimal|hexadecimal|hex) )?(?:strings?|words?)",
+            clause, re.I)
+        if everything:
+            # Only with a stated alphabet; _alphabet() checks that.
+            return Atom("EVERYTHING", base=everything[1])
+        if re.fullmatch(r"(?:(?:the|only) )*empty (?:string|word)(?: only)?", clause, re.I):
+            return Atom("LENGTH", low=0, high=0)
+        if re.fullmatch(r"non-?empty(?: (?:binary )?(?:strings?|words?))?", clause, re.I):
+            return Atom("LENGTH", low=1)
+        numbers = re.fullmatch(r"(?:(?:all|the) )?(odd|even) (?:(binary|decimal) )?numbers?", clause, re.I)
+        if numbers:
+            return self._parity_of_value(numbers[1], numbers[2])
+
+        subject = _prefix_of(_SUBJECT, clause)
+        base, noun = subject["base"], (subject["noun"] or "").lower()
+        text = clause[subject.end():]
+
+        negated = False
+        prefix = re.match(r"(?:(?:do|does|did|is|are|must|should|can|may|will) not(?: be)? |not |never )", text, re.I)
+        if prefix:
+            negated, text = True, text[prefix.end():]
+        no_after_verb = re.match(r"(has|have|having|with|contains?|containing|includes?|including) no ", text, re.I)
+        without = re.match(r"(?:no|without|excluding|avoids?|avoiding|free of|free from|lacks?|lacking) ", text, re.I)
+        if no_after_verb or without:
+            if negated:
+                _fail("A double negative is ambiguous. Please state the condition positively.")
+            negated = True
+            if no_after_verb:
+                text = f"{no_after_verb[1]} {text[no_after_verb.end():]}"
+            elif without:
+                rest = text[without.end():]
+                text = rest if re.match(r"(?:prefix|suffix)\b", rest, re.I) else f"contains {rest}"
+        inner = re.search(r"\b(is|are) (?:not|never)\b", text, re.I)
+        if inner:
+            if negated:
+                _fail("A double negative is ambiguous. Please state the condition positively.")
+            negated, text = True, text[:inner.start()] + inner[1] + text[inner.end():]
+
+        if re.fullmatch(r"(?:(?:is|are) )?(?:(?:a|an) )?palindromes?", text, re.I):
+            _fail("Palindromes are not a regular language, so no DFA exists for them.")
+
+        if noun.startswith("number"):
+            value_parity = re.fullmatch(r"(?:is |are )?(odd|even)", text, re.I)
+            if value_parity:
+                atom = self._parity_of_value(value_parity[1], base)
+                atom.negated ^= negated
+                atom.explicit_not = negated
+                return atom
+
+        for pattern, build in self.rules():
+            match = re.fullmatch(pattern, text, re.I)
+            if match:
+                atom = build(match)
+                # A borrowed object must be bare: "only a" is not the same as "a".
+                if (atom.kind in ("BARE_OBJECT", "BARE_COUNT", "BARE_PLURAL")
+                        and subject[0].strip().lower() not in ("", "a", "an", "the")):
+                    break
+                atom.negated = atom.explicit_not = negated
+                atom.leading_not = bool(prefix)
+                verb = re.match(rf"{_CONTAINS_VERB}\b", text, re.I)
+                atom.verb = verb[0].lower() if verb else "no" if no_after_verb or without else ""
+                atom.form = _form(text)
+                if atom.kind in ("LENGTH", "LENGTH_MOD"):
+                    unit = re.search(r"\b(letter|digit|bit)s?\b", text, re.I)
+                    atom.unit = unit[1].lower() if unit else None
+                # only "no consecutive '01'" is a settled way to say "never 0101"
+                if atom.loose_run and not (no_after_verb or without):
+                    _fail(_substring_or_run(atom.pattern[:len(atom.pattern) // 2]))
+                if atom.kind == "DIVISIBLE":
+                    self._number_base(atom, base, noun)
+                else:
+                    atom.base = atom.base or base
+                if atom.kind in ("STARTS", "ENDS"):
+                    atom.prep = bool(re.match(_VERB_WITH, text, re.I))
+                own_subject = noun or re.search(r"\b(?:that|which|it|they|where|whose)\b", subject[0], re.I)
+                if atom.kind == "CONTAINS" and not own_subject and not no_after_verb:
+                    atom.weak = self._weak_verb(text)
+                return atom
+
+        shown = _restore(original, self.quoted)
+        shown = shown if len(shown) <= 60 else shown[:57] + "..."
+        raise NotUnderstood(f"I could not understand \"{shown}\". {_EXAMPLES}")
+
+    @staticmethod
+    def _weak_verb(text: str) -> Optional[str]:
+        """"with 11" and "has 11" can repeat an earlier verb ("ends with 00 or with 11")."""
+        match = re.match(rf"(?P<verb>with|has|have|having) (?:any )?(?P<art>(?:a|an|the) )?(?P<noun>{_NOUN})"
+                         r"(?P<object>\S+)", text, re.I)
+        if not match:
+            return None
+        if match["verb"].lower() == "with":
+            # "ends with zeros" means nothing on its own, so it is not carried over
+            plural = re.fullmatch(r"(?:zeroe?|one|[0-9a-z])s", match["object"], re.I)
+            return "with noun" if match["noun"] or plural else "with"
+        if match["art"] or match["noun"] or match["object"].startswith("\u00a7"):
+            return None
+        return "has"
+
+    @staticmethod
+    def _number_base(atom: Atom, subject_base: Optional[str], noun: str) -> None:
+        """
+        Which base are the strings written in? A base stated for the strings wins.
+        "decimal value" or "decimal multiples" describes the number, not the digits.
+        """
+        described = (atom.base or "").lower()
+        strings = (subject_base or "").lower()
+        if strings == "decimal" and not noun:
+            described, strings = "decimal", ""
+        if described == "decimal":
+            atom.base, atom.decimal_value = strings or None, not strings
+            return
+        if described and strings and NAMED_ALPHABETS[described] != NAMED_ALPHABETS[strings]:
+            _fail("The request names two different alphabets.")
+        atom.base = strings or described or None
+
+    @staticmethod
+    def _parity_of_value(parity: str, base: Optional[str]) -> Atom:
+        if (base or "binary").lower() not in ("binary", "decimal"):
+            _fail("Odd and even numbers are only supported in binary or decimal.")
+        return Atom("DIVISIBLE", negated=parity.lower() == "odd", low=2, base=base)
+
+
+# ---------------------------------------------------------------------------
+# Whole request
+# ---------------------------------------------------------------------------
+
+def _check_not_regular(body: str) -> None:
+    """Give a clear reason for common requests that no DFA can satisfy."""
+    text = body[_prefix_of(_SUBJECT, body).end():]
+    same = re.fullmatch(
+        r"(?:(?:contains?|containing|has|have|having|with) )?(?:(?:an?|the) )?(?:equal|same) (?:number|count|amount) of "
+        r"(\S+?)'?s? and (\S+?)'?s?", text, re.I)
+    # The second operand must itself be a count ("number of 0s", "1s"): "the
+    # number of 1s is 2" compares with a number, which a DFA can do.
+    compared = re.fullmatch(
+        r"(?:(?:contains?|containing|has|have|having|with) )?(?:as many (\S+?)'?s? as (\S+?)'?s?"
+        r"|more (\S+?)'?s? than (?:(?:the )?number of (\S+?)'?s?|(\S)'?s)"
+        r"|(?:the )?number of (\S+?)'?s? (?:is (?:equal to |the same as )?|equals |equal to )"
+        r"(?:(?:the )?number of (\S+?)'?s?|(?:the )?(\S)'?s))",
+        text, re.I)
+    found = same or compared
+    pair = [g for g in found.groups() if g] if found else []
+    if len(pair) == 2 and pair[0] != pair[1] and all(len(p) == 1 or p.startswith("\u00a7") for p in pair):
+        _fail("Comparing how often two symbols occur is not a regular language, so no DFA exists for it.")
+
+
+def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
+    body = _sub(r"^(?:either|both) ", "", body)
+    parts = re.split(r" (and|or) ", body, flags=re.IGNORECASE)
+    operators = {p.lower() for p in parts[1::2]}
+    if len(operators) > 1:
+        _fail("Mixing \"and\" with \"or\" is ambiguous. Please use only one of them.")
+    operator = operators.pop().upper() if operators else "AND"
+    texts = parts[0::2]
+    if len(texts) > MAX_CONDITIONS:
+        _fail(f"At most {MAX_CONDITIONS} conditions can be combined.")
+
+    parser = _Clause(quoted)
+    after_but = [t.lower().startswith("but ") for t in texts]
+    texts = [t[4:] if but else t for t, but in zip(texts, after_but)]
+    texts = [re.sub(r"^(?:either|both|also) ", "", t, flags=re.I) for t in texts]
+    atoms = [parser.parse(t) for t in texts]
+    if any(re.match(_WITHOUT_NOUN, t, re.I) for t in texts[1:]):
+        _fail("\"those with\" may repeat \"starts with\" or mean containing. Say which, for example "
+              "\"or contains 00\" or \"or starts with 00\".")
+    for text, atom in zip(texts, atoms):
+        atom.names_value = bool(re.search(_NAMES_VALUE, text, re.I))
+        atom.own_subject = bool(re.match(_NEW_STRINGS, text, re.I))
+    if operator == "AND" and any(re.match(_OWN_SUBJECT, t, re.I) and not re.match(_SAME_STRING, t, re.I)
+                                 for t in texts[1:]):
+        _fail(_TWO_SETS)
+    _check_follow_ons(atoms, operator)
+
+    negated_text = None
+    for text, atom, but in zip(texts, atoms, after_but):
+        if negated_text and not atom.explicit_not and not but and not _stands_alone(text, negated_text, operator):
+            _fail(_AMBIGUOUS_NOT)
+        if atom.explicit_not:
+            negated_text = text
+    joined = _join(atoms, operator, parser)
+    if operator == "AND" and len(joined) > 1:
+        # "ending in 00 and ending in 11" lists two sets; so does "the empty string and ..."
+        for kind in ("STARTS", "ENDS"):
+            if sum(a.kind == kind and not a.negated for a in joined) > 1:
+                _fail(_TWO_ENDS)
+        if any(a.kind == "LENGTH" and a.low == 0 and a.high == 0 and not a.negated for a in joined):
+            _fail(_TWO_SETS)
+    return operator, joined
+
+
+_AMBIGUOUS_NOT = "It is not clear how far the \"not\" reaches. Please repeat it for each condition."
+_TWO_ENDS = "Listing two beginnings or endings with \"and\" is ambiguous. Did you mean \"or\"?"
+_TWO_SETS = ("It is unclear whether \"and\" means both conditions at once or two sets of strings. Use \"or\" for "
+             "either, or name the strings once: \"strings that start with 0 and end with 1\".")
+_NO_STRING = "No string satisfies all of these conditions at once. If you meant either one, join them with \"or\"."
+# A clause after "and" that names strings of its own ("... and words ending in 1").
+_OWN_SUBJECT = (
+    r"(?:(?:the|a|an|only|just|then) )*"
+    r"(?:(?:all|those|these|every|any|each|other|others)\b"
+    r"|(?:(?:binary|ternary|decimal|hexadecimal|hex) )?"
+    r"(?:strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?)(?![\w-])(?! (?:length|len)\b)"
+    r"|(?:odd|even) (?:(?:binary|decimal) )?(?:numbers?(?! of)|integers?)\b"
+    r"|(?:non-?)?empty (?:binary )?(?:strings?|words?)\b"
+    r"|(?:ones|language|set) (?:that|which|of|with)\b)"
+)
+
+
+# "the string ends with 1" is about the string already being described.
+_SAME_STRING = (r"(?:the|each|every|all(?: the)?) (?:binary )?(?:strings?|words?|inputs?) (?:also )?(?:must |should )?"
+                r"(?:starts?|ends?|begins?|contains?|includes?|has|have|is|are|does|do|terminates?|initiates?|consists?)\b")
+_NEW_STRINGS = (r"(?:(?:the|a|an|only|just|then|all|every|any|each|other) )*"
+                r"(?:(?:binary|ternary|decimal|hexadecimal|hex) )?"
+                r"(?:strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?|those|ones|others)(?![\w-])")
+# "those with 00", "any with 00": a determiner and no noun
+_WITHOUT_NOUN = r"(?:(?:all|those|any|every|each) )+(?:not )?with\b"
+_NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
+                r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
+_QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
+               "BARE_PLURAL")
+_COUNTED = ("COUNT", "PARITY", "COUNT_MOD", "CONSECUTIVE")
+# Clauses that say by themselves what they are about.
+_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "EVERYTHING")
+_FRAGMENTS = ("BARE_START", "BARE_END", "BARE_SAME", "BARE_BOUND", "BARE_COUNT", "BARE_PLURAL", "BARE_OBJECT")
+
+
+def _check_follow_ons(atoms: List[Atom], operator: str) -> None:
+    """
+    A clause after "and" or "or" is accepted only if what it is about is settled.
+    Anything not listed here is refused; _join settles the fragments.
+    """
+    for i, atom in enumerate(atoms[1:], 1):
+        before = [a.kind for a in atoms[:i]]
+        if atom.kind in _COMPLETE or atom.kind in _FRAGMENTS:
+            continue
+        if atom.kind == "DIVISIBLE":
+            # after a length or a count, "divisible by 3" may be about that quantity
+            if atom.names_value or not any(kind in _QUANTITIES for kind in before):
+                continue
+            _fail("It is not clear what is divisible. Say \"length is divisible by 3\", "
+                  "\"number of 1s is divisible by 3\" or \"the binary value is divisible by 3\".")
+        if atom.kind in _COUNTED:
+            # "starts with 1 or at least two 0s" may mean "starts with at least two 0s"
+            if atom.own_subject or not any(kind in ("STARTS", "ENDS", "BARE_START", "BARE_END") for kind in before):
+                continue
+            # "ends with 0 but not with two 0s" may only mean "does not end with 00"
+            if atom.leading_not and atom.verb == "with":
+                _fail("\"not with\" may mean \"does not end with\" or \"does not contain\". Say which, for example "
+                      "\"... but does not have two consecutive 0s\".")
+            if atom.form == "named" or (atom.verb and (atom.verb != "with" or operator == "AND")):
+                continue
+            # "and an even number of 0s" is no beginning or ending; "two 0s in a row" can be one
+            bounded = atom.kind == "COUNT" and atom.cmp in ("at least", "at most", "more than", "fewer than")
+            if (bounded or atom.kind == "PARITY") and not atom.verb and not atom.negated and operator == "AND":
+                continue
+            _fail("It is not clear whether this belongs to \"starts\" or \"ends\". Add a verb, for example "
+                  "\"... or contains two consecutive 0s\" or \"... and has at least two 0s\".")
+        _fail(f"These conditions cannot be combined. {_EXAMPLES}")
+
+
+def _substring_or_run(pattern: str) -> str:
+    shown = pattern if len(pattern) <= 12 else pattern[:9] + "..."
+    return (f"\"consecutive {shown}\" could mean the substring {shown} or {shown} twice in a row. Say "
+            f"\"contains {shown}\" or \"contains two consecutive '{shown}'\".")
+
+
+def _which_verb(atom: Atom) -> None:
+    shown = atom.pattern if len(atom.pattern) <= 12 else atom.pattern[:9] + "..."
+    _fail(f"It is not clear which verb applies to \"{shown}\". Write it out, for example "
+          f"\"contains {shown}\", \"does not contain {shown}\" or \"starts with {shown}\".")
+
+
+def _narrows(previous: Atom, pattern: str) -> bool:
+    """In "starts with 1 but not 11" the second pattern is a longer beginning."""
+    extends = pattern.startswith if previous.kind == "STARTS" else pattern.endswith
+    return len(pattern) > len(previous.pattern) and extends(previous.pattern)
+
+
+def _stands_alone(text: str, negated_text: str, operator: str) -> bool:
+    """Is this clause, which follows a negated one, clearly outside the negation?"""
+    if re.match(_SAME_STRING, text, re.I):
+        return True
+    if re.match(r"(?:starts|ends|begins|contains|includes|has|terminates|initiates|is|are|it|they|that|which)\b"
+                r"|(?:(?:the|its) )?(?:length|(?:number|count) of \S+) (?:is|mod)\b"
+                r"|(?:the )?(?:first|last) (?:symbol|letter|character|digit|bit) is\b", text, re.I):
+        return True
+    # "with no 11 and of even length": "no" cannot reach past a new preposition.
+    return bool(operator == "AND" and re.match(r"(?:of|with) ", text, re.I)
+                and re.search(r"\b(?:no|without)\b", negated_text, re.I))
+
+
+def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
+    """Complete the clauses that borrow words from a neighbour, or refuse."""
+    incomplete = f"A condition is incomplete. {_EXAMPLES}"
+    patterned = ("STARTS", "ENDS", "CONTAINS")
+    out: List[Atom] = []
+    i = 0
+    while i < len(atoms):
+        atom = atoms[i]
+        previous = out[-1] if out else None
+        i += 1
+
+        if atom.kind in ("BARE_START", "BARE_END"):
+            # "start and end with 1", "begin or end with 00 or 11"
+            partner = atoms[i] if i < len(atoms) else None
+            i += 1
+            if atom.kind == "BARE_START" and partner and partner.kind == "BARE_SAME":
+                if operator != "AND" or atom.negated or partner.negated:
+                    raise NotUnderstood(incomplete)
+                out.append(Atom("SAME_ENDS", unit=partner.unit))
+                continue
+            first, second = ("STARTS", "ENDS") if atom.kind == "BARE_START" else ("ENDS", "STARTS")
+            if not partner or partner.kind != second or partner.negated or atom.negated:
+                raise NotUnderstood(incomplete)
+            patterns = [partner.pattern]
+            while i < len(atoms) and (atoms[i].kind == "BARE_OBJECT" or atoms[i].weak == "with"):
+                if atoms[i].negated:
+                    _fail(_AMBIGUOUS_NOT)
+                if atoms[i].noun and atoms[i].noun != partner.noun:
+                    _which_verb(atoms[i])
+                patterns.append(atoms[i].pattern)
+                i += 1
+            if len(patterns) > 1 and operator != "OR":
+                _fail(_TWO_ENDS)
+            # every listed pattern belongs to both verbs
+            out += [Atom(kind, pattern=p, prep=True) for kind in (first, second) for p in patterns]
+
+        elif atom.kind == "BARE_SAME":
+            raise NotUnderstood(incomplete)
+
+        elif atom.kind == "BARE_BOUND":
+            # "length at least 2 and at most 4": the second bound completes a range
+            # "at least two 1s and at most 4" means 1s only if "and", with nothing else to bound
+            counted = previous is not None and previous.kind == "COUNT" and (
+                previous.form == "named" or previous.form == "listed" and operator == "AND"
+                and not any(a.kind in _QUANTITIES for a in out[:-1]))
+            if previous is None or not (previous.kind == "LENGTH" or counted) or not (
+                    (previous.high is None and atom.low is None) or (previous.low is None and atom.high is None)):
+                raise NotUnderstood(incomplete)
+            if previous.negated or atom.negated:
+                _fail(_AMBIGUOUS_NOT)
+            out.append(Atom(previous.kind, pattern=previous.pattern, low=atom.low, high=atom.high))
+
+        elif atom.kind == "BARE_COUNT":
+            # "at least two a's and two b's"
+            if previous is None or previous.kind != "COUNT" or previous.form != "listed":
+                raise NotUnderstood(incomplete)
+            if previous.negated or atom.negated:
+                _fail(_AMBIGUOUS_NOT)
+            low, high = parser.bounds(previous.cmp, atom.low or 0)  # a BARE_COUNT has a number
+            out.append(Atom("COUNT", pattern=atom.pattern, low=low, high=high, cmp=previous.cmp, form="listed"))
+
+        elif atom.kind == "BARE_PLURAL":
+            # "even number of 0s and 1s": each of them
+            if previous is None or previous.kind != "PARITY" or previous.form != "adjective" or operator != "AND":
+                raise NotUnderstood(incomplete)
+            if previous.negated or atom.negated:
+                _fail(_AMBIGUOUS_NOT)
+            out.append(Atom("PARITY", pattern=atom.pattern, low=previous.low, form="adjective"))
+
+        elif atom.kind == "BARE_OBJECT":
+            # "contains 'ab' or 'ba'", "contains 00 but not 11"
+            if previous is None or previous.kind not in patterned:
+                # "substring 00" says what it means without a verb
+                if atom.noun in ("substring", "sub-string"):
+                    out.append(Atom("CONTAINS", negated=atom.negated, pattern=atom.pattern))
+                    continue
+                raise NotUnderstood(incomplete)
+            if previous.negated:
+                _fail(_AMBIGUOUS_NOT)
+            if previous.kind != "CONTAINS":
+                # "... but not the substring 00" is not "does not start with 00"
+                if atom.noun and (atom.noun != previous.noun or atom.negated or atom.noun.startswith("sub")):
+                    _which_verb(atom)
+                if atom.negated and (operator != "AND" or atom.article or len(out) != 1
+                                     or not _narrows(previous, atom.pattern)):
+                    _which_verb(atom)
+                if operator == "AND" and not atom.negated:
+                    _fail(_TWO_ENDS)
+            out.append(Atom(previous.kind, negated=atom.negated, pattern=atom.pattern, prep=previous.prep,
+                            noun=previous.noun))
+
+        elif atom.weak and previous and any(a.kind not in ("CONTAINS", "CONSECUTIVE") for a in out):
+            # "ends with 00 or with 11" repeats "ends"; it does not mean "contains"
+            if atom.weak == "with" and previous.kind in ("STARTS", "ENDS") and previous.prep:
+                if previous.negated or atom.negated:
+                    _fail(_AMBIGUOUS_NOT)
+                if operator == "AND":
+                    _fail(_TWO_ENDS)
+                out.append(Atom(previous.kind, pattern=atom.pattern, prep=True))
+            elif atom.weak == "has" and operator == "AND":
+                out.append(atom)
+            else:
+                _fail("It is not clear which verb applies. Write each condition out, "
+                      "for example \"ends with 00 or contains 11\".")
+
+        else:
+            out.append(atom)
+    return out
+
+
+def _conventional_alphabet(used: List[str]) -> List[str]:
+    """
+    The alphabet of a request that does not name one. Only the textbook cases are
+    assumed: binary, {a,b}, {a,b,c} and binary with {a,b}. Anything else is asked for.
+    """
+    symbols = set(used)
+    unusual = [c for c in used if c not in "01abc"]
+    if "c" in symbols and not {"a", "b"} <= symbols:
+        unusual.append("c")
+    if unusual:
+        _fail(f"Name the alphabet, because the other symbols used with '{unusual[0]}' are not stated: "
+              f"start with \"over {{...}},\" and list every symbol.")
+    letters = {"a", "b"} | symbols - {"0", "1"} if symbols - {"0", "1"} else set()
+    digits = {"0", "1"} if symbols & {"0", "1"} or not letters else set()
+    if len(symbols) == 1 and letters:
+        return [used[0], "a" if used[0] == "b" else "b"]
+    return sorted(digits | letters)
+
+
+def _check_satisfiable(spec: LogicSpec) -> None:
+    """
+    Refuse an "and" that no string satisfies: in English it was meant as something
+    else. A search that runs out of room proves nothing and lets the spec through.
+    """
+    start, step, accepts = DeterministicValidator()._reference(spec, spec.alphabet)
+    seen, queue = {start}, [start]
+    for state in queue:
+        if accepts(state):
+            return
+        for symbol in spec.alphabet:
+            following = step(state, symbol)
+            if following not in seen:
+                seen.add(following)
+                queue.append(following)
+        # twice what the builder accepts: anything bigger is refused there
+        if len(seen) * len(spec.alphabet) > 2 * MAX_PRODUCT_CELLS:
+            return
+    _fail(_NO_STRING)
+
+
+def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
+    for atom in atoms:
+        if atom.base:
+            declared.append(list(NAMED_ALPHABETS[atom.base.lower()]))
+    used = list(dict.fromkeys(c for a in atoms if a.pattern for c in a.pattern))
+
+    if not declared:
+        if any(a.decimal_value for a in atoms):
+            _fail("\"Decimal\" describes the number here, not the digits of the strings. Say which base "
+                  "they use, for example \"binary strings divisible by 4\".")
+        if any(a.kind == "EVERYTHING" for a in atoms):
+            raise NotUnderstood("Name the alphabet, for example \"all strings over {a,b}\".")
+        if any(a.kind == "SAME_ENDS" and a.unit in ("letter", "digit") for a in atoms):
+            _fail("Name the alphabet, for example \"over {a,b}\".")
+
+    if declared:
+        if any(set(d) != set(declared[0]) for d in declared):
+            _fail("The request names two different alphabets.")
+        alphabet = declared[0]
+        missing = [c for c in used if c not in alphabet]
+        if missing:
+            _fail(f"'{missing[0]}' is not in the alphabet {{{', '.join(alphabet)}}}.")
+    else:
+        alphabet = _conventional_alphabet(used)
+
+    for unit in (a.unit for a in atoms):
+        # "at least 2 letters" is not the length once digits are possible too
+        covers = {"letter": all(c.isalpha() for c in alphabet),
+                  "digit": all(c.isdigit() for c in alphabet) or set(alphabet) == set(NAMED_ALPHABETS["hex"]),
+                  "bit": set(alphabet) <= {"0", "1"}}
+        if not covers.get(unit or "", True):
+            _fail(f"Not every symbol of {{{', '.join(alphabet[:10])}}} is a {unit}. Say \"symbols\" for the length, "
+                  f"or name the symbols to count.")
+
+    if len(alphabet) > MAX_ALPHABET:
+        _fail(f"Alphabets with more than {MAX_ALPHABET} symbols are not supported.")
+
+    kinds = {a.kind for a in atoms}
+    # A base is never inferred from the symbols in a pattern: it has to be named.
+    bases = [set(digits) for digits in NAMED_ALPHABETS.values()] if declared else [{"0", "1"}]
+    if "DIVISIBLE" in kinds and set(alphabet) not in bases:
+        _fail("Divisibility needs a number base. Use binary, ternary, decimal or hexadecimal digits.")
+    if "PRODUCT" in kinds and not all(c.isdigit() for c in alphabet):
+        _fail("The product of the symbols is only defined for digit alphabets.")
+    return alphabet
+
+
+def _spec(atom: Atom, alphabet: List[str]) -> LogicSpec:
+    def node(logic_type, target=None, children=None):
+        return LogicSpec(logic_type=logic_type, target=target, alphabet=list(alphabet), children=children or [])
+
+    def negate(inner):
+        return node("NOT", children=[inner]) if atom.negated else inner
+
+    def flipped(positive, negative, target=None):
+        return node(negative if atom.negated else positive, target)
+
+    kind, pattern, low, high = atom.kind, atom.pattern, atom.low, atom.high
+    if kind == "EVERYTHING":
+        return negate(node("MIN_LENGTH", "0"))
+    if kind == "SAME_ENDS":
+        pairs = [node("AND", children=[node("STARTS_WITH", c), node("ENDS_WITH", c)]) for c in alphabet]
+        return negate(pairs[0] if len(pairs) == 1 else node("OR", children=pairs))
+    if kind == "STARTS":
+        return flipped("STARTS_WITH", "NOT_STARTS_WITH", pattern)
+    if kind == "ENDS":
+        return flipped("ENDS_WITH", "NOT_ENDS_WITH", pattern)
+    if kind == "CONTAINS":
+        return flipped("CONTAINS", "NOT_CONTAINS", pattern)
+    if kind == "CONSECUTIVE":
+        if not atom.negated:
+            return node("CONTAINS", pattern)
+        # NO_CONSECUTIVE t means "tt never occurs".
+        half = pattern[: len(pattern) // 2]
+        return node("NO_CONSECUTIVE", half) if half * 2 == pattern else node("NOT_CONTAINS", pattern)
+    if kind == "DIVISIBLE":
+        return flipped("DIVISIBLE_BY", "NOT_DIVISIBLE_BY", str(low))
+    if kind == "PRODUCT":
+        odd = bool(low) != atom.negated
+        return node("PRODUCT_ODD" if odd else "PRODUCT_EVEN")
+    if kind == "PARITY":
+        odd = bool(low) != atom.negated
+        return node("ODD_COUNT" if odd else "EVEN_COUNT", pattern)
+    if kind == "LENGTH_MOD":
+        if atom.negated and high == 2:
+            return node("LENGTH_MOD", f"{int(not low)}:2")  # the other parity
+        return negate(node("LENGTH_MOD", f"{low}:{high}"))
+    if kind == "COUNT_MOD":
+        return negate(node("COUNT_MOD", f"{pattern}:{low}:{high}"))
+
+    # LENGTH and COUNT: a lower bound, an upper bound, or both
+    unit = "LENGTH" if kind == "LENGTH" else "COUNT"
+    prefix = "" if kind == "LENGTH" else f"{pattern}:"
+    if kind == "LENGTH" and low == high:
+        return negate(node("EXACT_LENGTH", str(low)))
+    bounds = []
+    if low is not None:
+        bounds.append(node(f"MIN_{unit}", f"{prefix}{low}"))
+    if high is not None:
+        bounds.append(node(f"MAX_{unit}", f"{prefix}{high}"))
+    return negate(bounds[0] if len(bounds) == 1 else node("AND", children=bounds))
+
+
+def parse_prompt(prompt: str) -> LogicSpec:
+    """
+    Turn a request into a LogicSpec.
+
+    Raises PromptError (a ValueError) when the request cannot be answered, and its
+    subclass NotUnderstood when some of the wording matched no rule.
+    """
+    if not prompt or not prompt.strip():
+        raise NotUnderstood("The request is empty.")
+    if len(prompt) > MAX_PROMPT_LENGTH:
+        _fail(f"The request is longer than {MAX_PROMPT_LENGTH} characters.")
+    if "\u00a7" in prompt:
+        raise NotUnderstood("The request contains an unsupported character.")
+
+    text = _tidy(_expand_contractions(prompt))
+    text = re.sub(r"[\s.!?]+$", "", text)
+    text, quoted = _hide_quotes(text)
+    text, declared = _take_alphabets(text, quoted)
+    body = _unify_phrasing(text)
+    body = body[_prefix_of(_LEAD_IN, body).end():].strip(" ,:")
+    if not body:
+        raise NotUnderstood(f"The request does not state a condition. {_EXAMPLES}")
+
+    _check_not_regular(body)
+    if re.search(r",", body):
+        raise NotUnderstood(f"Please join conditions with \"and\" or \"or\" instead of commas. {_EXAMPLES}")
+
+    operator, atoms = _clauses(body, quoted)
+    alphabet = _alphabet(atoms, declared)
+    children = [_spec(atom, alphabet) for atom in atoms]
+    spec = children[0] if len(children) == 1 else LogicSpec(
+        logic_type=operator, alphabet=list(alphabet), children=children)
+    check_spec(spec)
+    if spec.logic_type == "AND":
+        _check_satisfiable(spec)
+    return spec

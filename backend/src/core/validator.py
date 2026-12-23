@@ -1,9 +1,13 @@
 import logging
+from collections import deque
 from typing import Tuple, List, Dict
 
 from .models import DFA, LogicSpec
 
 logger = logging.getLogger(__name__)
+
+# Upper bound on (DFA state, reference state) pairs explored by validate().
+MAX_CHECK_PAIRS = 200_000
 
 
 class DeterministicValidator:
@@ -21,57 +25,186 @@ class DeterministicValidator:
         """
         if not dfa.states:
             return False, "DFA states set cannot be empty."
-        if dfa.start_state not in dfa.states:
+        states, alphabet = set(dfa.states), set(dfa.alphabet)
+        if dfa.start_state not in states:
             return False, f"Start state '{dfa.start_state}' is not in states set."
         for acc in dfa.accept_states:
-            if acc not in dfa.states:
+            if acc not in states:
                 return False, f"Accept state '{acc}' is not in states set."
         for state, transitions in dfa.transitions.items():
-            if state not in dfa.states:
+            if state not in states:
                 return False, f"Transition source state '{state}' is not in states set."
             for sym, dest in transitions.items():
-                if sym not in dfa.alphabet:
+                if sym not in alphabet:
                     return False, f"Transition symbol '{sym}' is not in alphabet."
-                if dest not in dfa.states:
+                if dest not in states:
                     return False, f"Transition target state '{dest}' is not in states set."
         return True, "Valid DFA structure"
 
     def validate(self, dfa: DFA, spec: LogicSpec) -> Tuple[bool, str]:
         """
-        Simulate DFA on a set of generated test strings derived from spec and return (is_valid, message).
+        Check that the DFA accepts exactly the language of the spec, on every
+        string of every length, and return (is_valid, message).
+
+        The DFA is walked side by side with a reference machine built directly
+        from the definition of each condition. A True result is a proof; anything
+        that cannot be checked is reported as not valid.
         """
-        # Generate some test inputs
-        test_alphabet = dfa.alphabet if getattr(dfa, "alphabet", None) else ['0', '1']
-        test_inputs = ["", test_alphabet[0], test_alphabet[-1], test_alphabet[0] + test_alphabet[-1], test_alphabet[-1] * 2]
-        if spec.target:
-            t = spec.target
-            if len(t) < 10:
-                test_inputs.extend([t, t + test_alphabet[0], test_alphabet[0] + t])
+        structure_ok, structure_msg = self.validate_structure(dfa)
+        if not structure_ok:
+            return False, structure_msg
+        if spec.unverified:
+            return False, "Not checked: this reading of the request was proposed by a language model."
+        if set(dfa.alphabet) != set(spec.alphabet):
+            return False, f"Alphabet mismatch: the DFA uses {dfa.alphabet}, the request uses {spec.alphabet}."
+        try:
+            start, step, accepts = self._reference(spec, spec.alphabet)
+        except (ValueError, TypeError, AttributeError, IndexError) as error:
+            return False, f"Not checked: there is no reference for this condition ({error})."
 
-        test_inputs = sorted(list(set(test_inputs)))
-        error_log = []
+        symbols = sorted(dfa.alphabet)
+        accept_states = set(dfa.accept_states)
+        # None stands for "no transition": the DFA rejects from then on.
+        first = (dfa.start_state, start)
+        seen = {first}
+        queue = deque([(dfa.start_state, start, "")])
+        while queue:
+            state, ref, word = queue.popleft()
+            actual = state in accept_states
+            expected = accepts(ref)
+            if actual != expected:
+                return False, f"FAIL: '{word}' -> Got {actual}, Expected {expected}"
+            for symbol in symbols:
+                nxt = dfa.transitions.get(state, {}).get(symbol) if state is not None else None
+                pair = (nxt, step(ref, symbol))
+                if pair not in seen:
+                    if len(seen) >= MAX_CHECK_PAIRS:
+                        return False, "Not checked: this automaton is too large to verify."
+                    seen.add(pair)
+                    queue.append((pair[0], pair[1], word + symbol))
+        return True, "Passed"
 
-        for s in test_inputs:
-            if any(c not in dfa.alphabet for c in s):
-                continue
+    @staticmethod
+    def _radix(alphabet: List[str]) -> Tuple[int, Dict[str, int]]:
+        """How symbols are read as digits when a string is treated as a number."""
+        symbols = set(alphabet)
+        if symbols == {"0", "1"}:
+            return 2, {"0": 0, "1": 1}
+        if symbols == {"0", "1", "2"}:
+            return 3, {"0": 0, "1": 1, "2": 2}
+        if symbols == set("0123456789abcdef"):
+            return 16, {c: int(c, 16) for c in symbols}
+        if len(alphabet) == 2 and all(len(sym) == 1 for sym in alphabet):
+            low, high = sorted(alphabet)
+            return 2, {low: 0, high: 1}
+        if all(sym.isdigit() and len(sym) == 1 for sym in alphabet):
+            return 10, {c: int(c) for c in alphabet}
+        raise ValueError("unsupported alphabet for numeric interpretation")
 
-            expected = self.get_truth(s, spec, debug=False)
-            # simulate DFA
-            curr = dfa.start_state
-            crashed = False
-            for char in s:
-                if curr not in dfa.transitions or char not in dfa.transitions[curr]:
-                    crashed = True
-                    break
-                curr = dfa.transitions[curr][char]
-            actual = (curr in dfa.accept_states) and not crashed
+    def _reference(self, spec: LogicSpec, alphabet: List[str]):
+        """
+        Return (start, step, accepts) for the spec's language.
 
-            if expected != actual:
-                error_log.append(f"FAIL: '{s}' -> Got {actual}, Expected {expected}")
+        Deliberately written with plain string operations and counters, sharing
+        nothing with the DFA builders it is used to check.
+        """
+        lt = spec.logic_type.strip().upper()
+        t = spec.target
 
-        if not error_log:
-            return True, "Passed"
-        return False, "\n".join(error_log[:5])
+        if lt in ("AND", "OR", "NOT"):
+            parts = [self._reference(child, alphabet) for child in spec.children]
+            if not parts:
+                raise ValueError(f"{lt} without conditions")
+            combine = {"AND": all, "OR": any, "NOT": lambda values: not list(values)[0]}[lt]
+            return (
+                tuple(p[0] for p in parts),
+                lambda state, c: tuple(p[1](s, c) for p, s in zip(parts, state)),
+                lambda state: combine(p[2](s) for p, s in zip(parts, state)),
+            )
+
+        def overlap(seen: str, pattern: str) -> str:
+            """Longest suffix of seen that is also a prefix of pattern."""
+            for size in range(min(len(seen), len(pattern)), 0, -1):
+                if seen.endswith(pattern[:size]):
+                    return pattern[:size]
+            return ""
+
+        if lt in ("STARTS_WITH", "NOT_STARTS_WITH"):
+            wanted = lt == "STARTS_WITH"
+            # state: the input so far while it is still a prefix of t, then True/False
+            def step(state, c):
+                if isinstance(state, bool):
+                    return state
+                grown = state + c
+                if grown.startswith(t):
+                    return True
+                return grown if t.startswith(grown) else False
+            return (True if not t else ""), step, lambda s: (s is True) == wanted
+
+        if lt in ("ENDS_WITH", "NOT_ENDS_WITH"):
+            wanted = lt == "ENDS_WITH"
+            return "", lambda s, c: overlap(s + c, t), lambda s: (s == t) == wanted
+
+        if lt in ("CONTAINS", "NOT_CONTAINS", "NO_CONSECUTIVE"):
+            pattern = t * 2 if lt == "NO_CONSECUTIVE" else t
+            wanted = lt == "CONTAINS"
+
+            def step(state, c):
+                if state is True:
+                    return True
+                grown = overlap(state + c, pattern)
+                return True if grown == pattern else grown
+            return (True if not pattern else ""), step, lambda s: (s is True) == wanted
+
+        if lt in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH", "MIN_COUNT", "MAX_COUNT"):
+            if lt.endswith("COUNT"):
+                symbol, _, number = t.partition(":")
+            else:
+                symbol, number = None, t
+            n = int(number)
+            test = {"EXACT": lambda s: s == n, "MIN": lambda s: s >= n, "MAX": lambda s: s <= n}[lt.split("_")[0]]
+            # counting stops at n + 1: every larger value behaves the same
+            return 0, lambda s, c: min(n + 1, s + (symbol is None or c == symbol)), test
+
+        if lt == "LENGTH_MOD":
+            r, k = (int(x) for x in t.split(":"))
+            if k <= 0:
+                raise ValueError("modulus must be positive")
+            return 0, lambda s, c: (s + 1) % k, lambda s: s == r % k
+
+        if lt in ("COUNT_MOD", "EVEN_COUNT", "ODD_COUNT"):
+            if lt == "COUNT_MOD":
+                symbol, r_text, k_text = t.split(":")
+                r, k = int(r_text), int(k_text)
+            else:
+                symbol, r, k = t, int(lt == "ODD_COUNT"), 2
+            if k <= 0 or not symbol:
+                raise ValueError("invalid count condition")
+            return 0, lambda s, c: (s + (c == symbol)) % k, lambda s: s == r % k
+
+        if lt in ("DIVISIBLE_BY", "NOT_DIVISIBLE_BY", "EVEN_NUMBER"):
+            k = 2 if lt == "EVEN_NUMBER" else int(t)
+            if k <= 0:
+                raise ValueError("divisor must be positive")
+            base, digit = self._radix(alphabet)
+            wanted = lt != "NOT_DIVISIBLE_BY"
+            return 0, lambda s, c: (s * base + digit[c]) % k, lambda s: (s == 0) == wanted
+
+        if lt in ("PRODUCT_EVEN", "PRODUCT_ODD"):
+            even = self._even_symbols(alphabet)
+            wanted = lt == "PRODUCT_EVEN"
+            return False, lambda s, c: s or c in even, lambda s: s == wanted
+
+        raise ValueError(f"unknown condition '{lt}'")
+
+    @staticmethod
+    def _even_symbols(alphabet: List[str]) -> set:
+        """Symbols that make a product even."""
+        if set(alphabet) == {"0", "1"}:
+            return {"0"}
+        if len(alphabet) == 2 and all(len(sym) == 1 and not sym.isdigit() for sym in alphabet):
+            return {alphabet[0]}
+        return {sym for sym in alphabet if sym.isdigit() and int(sym) % 2 == 0}
 
     def get_truth(self, s: str, spec: LogicSpec, debug: bool = False) -> bool:
         lt = spec.logic_type.strip().upper()
@@ -80,9 +213,9 @@ class DeterministicValidator:
 
         # Recursive
         if lt == "AND":
-            return self.get_truth(s, spec.children[0], debug) and self.get_truth(s, spec.children[1], debug)
+            return all(self.get_truth(s, child, debug) for child in spec.children)
         if lt == "OR":
-            return self.get_truth(s, spec.children[0], debug) or self.get_truth(s, spec.children[1], debug)
+            return any(self.get_truth(s, child, debug) for child in spec.children)
         if lt == "NOT":
             return not self.get_truth(s, spec.children[0], debug)
 
@@ -103,30 +236,15 @@ class DeterministicValidator:
             result = (t * 2) not in s
         elif lt == "DIVISIBLE_BY":
             try:
-                t_int = int(t)
-                # determine mapping
-                alpha = spec.alphabet
-                if set(alpha) == set(['0', '1']):
-                    val_s = s
-                    base = 2
-                elif len(alpha) == 2 and all(len(sym) == 1 for sym in alpha):
-                    translation = {alpha[0]: '0', alpha[1]: '1'}
-                    val_s = ''.join(translation.get(ch, '0') for ch in s)
-                    base = 2
-                elif all(sym.isdigit() and len(sym) == 1 for sym in alpha):
-                    val_s = s
-                    base = 10
-                else:
-                    if debug:
-                        logger.debug("DIVISIBLE_BY: unsupported alphabet for numeric interpretation")
-                    return False
-                # parse as int with base 2 or 10
-                if base == 2:
-                    num = int(val_s, 2) if val_s else 0
-                else:
-                    num = int(val_s) if val_s else 0
-                result = (num % t_int == 0)
-            except Exception:
+                k = int(t)
+                base, digit = self._radix(spec.alphabet)
+                num = 0
+                for ch in s:
+                    num = num * base + digit[ch]
+                result = (num % k == 0)
+            except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
+                if debug:
+                    logger.debug(f"DIVISIBLE_BY cannot be evaluated: {error}")
                 result = False
         elif lt == "NOT_DIVISIBLE_BY":
             try:
@@ -164,35 +282,22 @@ class DeterministicValidator:
             except (ValueError, TypeError, AttributeError):
                 result = False
         elif lt == "COUNT_MOD":
-            # Supports both "symbol:r:k" and "symbol:k:r" encodings for permissiveness.
-            # First try sym:r:k (count of sym mod k == r), then swap k and r.
+            # target is "symbol:remainder:divisor"
             try:
-                parts = t.split(":")
-                if len(parts) == 3:
-                    sym, r_str, k_str = parts
-                    r, k = int(r_str), int(k_str)
-                    if (s.count(sym) % k) == (r % k):
-                        result = True
-                    else:
-                        # Try alternate ordering: sym:k:r (swap divisor and remainder)
-                        k2, r2 = int(r_str), int(k_str)  # k2=original r_str, r2=original k_str
-                        result = k2 != 0 and (s.count(sym) % k2) == (r2 % k2)
-                else:
-                    result = False
+                sym, r_str, k_str = t.split(":")
+                r, k = int(r_str), int(k_str)
+                result = (s.count(sym) % k) == (r % k)
             except (ValueError, ZeroDivisionError, AttributeError):
                 result = False
-        elif lt == "PRODUCT_EVEN":
+        elif lt in ("MIN_COUNT", "MAX_COUNT"):
             try:
-                alpha = spec.alphabet
-                if set(alpha) == set(['0', '1']):
-                    even_symbols = {'0'}
-                elif len(alpha) == 2 and all(len(sym) == 1 for sym in alpha):
-                    even_symbols = {alpha[0]}
-                else:
-                    even_symbols = {sym for sym in alpha if sym.isdigit() and int(sym) % 2 == 0}
-                result = any(ch in even_symbols for ch in s)
-            except Exception:
+                sym, count = t.split(":")
+                result = s.count(sym) >= int(count) if lt == "MIN_COUNT" else s.count(sym) <= int(count)
+            except (ValueError, TypeError, AttributeError):
                 result = False
+        elif lt in ("PRODUCT_EVEN", "PRODUCT_ODD"):
+            even = self._even_symbols(spec.alphabet)
+            result = any(ch in even for ch in s) == (lt == "PRODUCT_EVEN")
         elif lt == "ODD_COUNT":
             try:
                 result = s.count(t) % 2 != 0

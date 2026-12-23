@@ -16,6 +16,9 @@ from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
+# Seconds one vision call may take before it is abandoned.
+REQUEST_TIMEOUT = 50
+
 
 class VisionProvider(ABC):
     """Abstract Base Class for Vision-Language model providers."""
@@ -61,7 +64,8 @@ class GeminiProvider(VisionProvider):
         img_data = base64.b64decode(image_b64)
         response = m.generate_content(
             [user_text, {"mime_type": "image/jpeg", "data": img_data}],
-            generation_config={"response_mime_type": "application/json"}
+            generation_config={"response_mime_type": "application/json"},
+            request_options={"timeout": REQUEST_TIMEOUT},
         )
         text = response.text.strip()
         # Clean potential markdown formatting
@@ -86,6 +90,8 @@ class OpenRouterProvider(VisionProvider):
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
             api_key=api_key,
+            # The client retries twice by default, which would triple the wait.
+            max_retries=0,
         )
 
     def get_models(self) -> List[str]:
@@ -113,6 +119,7 @@ class OpenRouterProvider(VisionProvider):
                 },
             ],
             response_format={"type": "json_object"},
+            timeout=REQUEST_TIMEOUT,
         )
         content = response.choices[0].message.content or "{}"
         if content.startswith("```json"):

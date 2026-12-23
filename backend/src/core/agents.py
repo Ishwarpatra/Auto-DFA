@@ -6,10 +6,32 @@ import hashlib
 from typing import List, Dict, Optional, Tuple, Any
 import diskcache as dc
 
+from .limits import MAX_PRODUCT_CELLS, PromptError, check_spec
 from .models import LogicSpec, DFA
+from .prompt_parser import NotUnderstood, parse_prompt
 from .validator import DeterministicValidator
 
 logger = logging.getLogger(__name__)
+
+# Condition types that have a deterministic builder.
+BUILDABLE_TYPES = frozenset({
+    "STARTS_WITH", "NOT_STARTS_WITH", "ENDS_WITH", "NOT_ENDS_WITH", "CONTAINS", "NOT_CONTAINS",
+    "NO_CONSECUTIVE", "EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH", "LENGTH_MOD", "COUNT_MOD",
+    "EVEN_COUNT", "ODD_COUNT", "MIN_COUNT", "MAX_COUNT", "DIVISIBLE_BY", "NOT_DIVISIBLE_BY",
+    "EVEN_NUMBER", "PRODUCT_EVEN", "PRODUCT_ODD",
+})
+
+
+def _code_version() -> str:
+    """Hash of the code that builds DFAs, so cached results expire when it changes."""
+    digest = hashlib.sha256()
+    for name in ("agents.py", "models.py", "product.py"):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as source:
+            digest.update(source.read())
+    return digest.hexdigest()[:16]
+
+
+CODE_VERSION = _code_version()
 
 
 class BaseAgent:
@@ -112,6 +134,40 @@ def flatten_children(spec: LogicSpec) -> List[LogicSpec]:
     return result
 
 
+def _counter_of(spec: LogicSpec) -> Optional[str]:
+    """
+    The single quantity a condition counts ("LENGTH", or one symbol), if it is
+    only a matter of bounds on that quantity.
+    """
+    if spec.logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
+        return "LENGTH"
+    if spec.logic_type in ("MIN_COUNT", "MAX_COUNT"):
+        return "COUNT " + (spec.target or "").split(":")[0]
+    counters = {_counter_of(child) for child in spec.children}
+    return counters.pop() if len(counters) == 1 else None
+
+
+def _product_estimate(specs: List[LogicSpec]) -> int:
+    """
+    States needed to combine the conditions. Several bounds on one quantity share
+    one counter, so they cost as much as the largest of them, not their product.
+    """
+    counters: Dict[str, int] = {}
+    total = 1
+    for spec in specs:
+        size = max(1, estimate_states_for_spec(spec))
+        counter = _counter_of(spec)
+        if counter:
+            counters[counter] = max(size, counters.get(counter, 1))
+        else:
+            total *= size
+        if total > 1_000_000:
+            return total
+    for size in counters.values():
+        total *= size
+    return total
+
+
 def estimate_states_for_spec(spec: LogicSpec) -> int:
     """
     Heuristic estimator of states required for atomic specs.
@@ -120,19 +176,19 @@ def estimate_states_for_spec(spec: LogicSpec) -> int:
     lt = getattr(spec, "logic_type", "")
     t = getattr(spec, "target", "")
     if lt in ("AND", "OR"):
-        total = 1
-        for c in spec.children:
-            total *= max(1, estimate_states_for_spec(c))
-            if total > 1_000_000:
-                return total
-        return total
+        return _product_estimate(spec.children)
     if lt == "NOT":
         return max(2, estimate_states_for_spec(spec.children[0]) if spec.children else 2)
-    if lt in ("STARTS_WITH", "ENDS_WITH", "CONTAINS"):
+    if lt in ("STARTS_WITH", "NOT_STARTS_WITH", "ENDS_WITH", "NOT_ENDS_WITH", "CONTAINS", "NOT_CONTAINS"):
         return (len(t) + 1) if t else 3
     if lt == "NO_CONSECUTIVE":
-        return 3
-    if lt == "DIVISIBLE_BY":
+        return 2 * len(t or "1") + 1
+    if lt in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH", "MIN_COUNT", "MAX_COUNT"):
+        try:
+            return int(t.rsplit(":", 1)[-1]) + 2
+        except (ValueError, TypeError, AttributeError):
+            return 10
+    if lt in ("DIVISIBLE_BY", "NOT_DIVISIBLE_BY"):
         try:
             return max(2, int(t))
         except (ValueError, TypeError):
@@ -291,19 +347,17 @@ def build_not_contains_dfa(alphabet: List[str], pattern: str) -> Dict[str, Any]:
 
 
 def build_no_consecutive_dfa(alphabet: List[str], target: str) -> Dict[str, Any]:
-    t = target
-    states = ["q0", "q1", "sink"]
-    transitions: Dict[str, Dict[str, str]] = {s: {} for s in states}
-    for sym in alphabet:
-        if sym == t:
-            transitions["q0"][sym] = "q1"
-            transitions["q1"][sym] = "sink"
-            transitions["sink"][sym] = "sink"
-        else:
-            transitions["q0"][sym] = "q0"
-            transitions["q1"][sym] = "q0"
-            transitions["sink"][sym] = "sink"
-    return {"states": states, "alphabet": alphabet, "start_state": "q0", "accept_states": ["q0", "q1"], "transitions": transitions}
+    """Accept strings in which `target` never occurs twice in a row."""
+    d = build_substring_dfa(alphabet, target * 2)
+    full = d["accept_states"][0]  # reached once target + target has been read
+    name = lambda state: "sink" if state == full else state
+    return {
+        "states": [name(s) for s in d["states"]],
+        "alphabet": alphabet,
+        "start_state": d["start_state"],
+        "accept_states": [s for s in d["states"] if s != full],
+        "transitions": {name(s): {c: name(n) for c, n in row.items()} for s, row in d["transitions"].items()},
+    }
 
 
 def build_exact_length_dfa(alphabet: List[str], n: int) -> Dict[str, Any]:
@@ -484,17 +538,9 @@ def build_product_even_dfa(alphabet: List[str]) -> Dict[str, Any]:
     Build a DFA that accepts strings where the product of all symbols is even.
     In numeric contexts, this means at least one even digit is present.
     """
-    even_symbols = set()
-    for s in alphabet:
-        # Check if symbol represents an even number
-        try:
-            if s.isdigit() and int(s) % 2 == 0:
-                even_symbols.add(s)
-            elif len(s) == 1 and ord(s) % 2 == 0:  # For non-digit symbols, use ASCII value
-                even_symbols.add(s)
-        except ValueError:
-            # If not a digit, skip for even check
-            continue
+    if not all(s.isdigit() and len(s) == 1 for s in alphabet):
+        raise ValueError("The product of the symbols is only defined for digit alphabets.")
+    even_symbols = {s for s in alphabet if int(s) % 2 == 0}
 
     states = ['q0', 'q1']
     transitions: Dict[str, Dict[str, str]] = {s: {} for s in states}
@@ -511,104 +557,38 @@ class AnalystAgent(BaseAgent):
     def __init__(self, model_name: str):
         super().__init__(model_name)
 
-    def try_local_composite_parse(self, user_prompt: str) -> Optional[LogicSpec]:
-        lp = user_prompt.strip()
-        lower = lp.lower()
-
-        # Check for range queries first (special case)
-        range_match = re.search(r"(\w+)\s+of\s+(\w+)\s+between\s+(\d+)\s+and\s+(\d+)", lower)
-        if range_match:
-            quantifier, target, low, high = range_match.groups()
-            if quantifier in ["count", "number"]:
-                # This is a range query: "count of X between A and B"
-                # Interpret as: count(X) >= A AND count(X) <= B
-                low_int, high_int = int(low), int(high)
-
-                # Create two atomic specs: count >= low AND count <= high
-                spec1 = LogicSpec(logic_type="MIN_COUNT", target=f"{target}:{low_int}", alphabet=["0", "1"])
-                spec2 = LogicSpec(logic_type="MAX_COUNT", target=f"{target}:{high_int}", alphabet=["0", "1"])
-
-                child_dicts = [spec1.model_dump(), spec2.model_dump()]
-                composite = {"logic_type": "AND", "target": None, "children": child_dicts}
-                spec = LogicSpec(**composite)
-                unify_alphabets_for_spec(spec)
-                return spec
-
-        # Check for standard composite operations
-        op = None
-        sep = None
-        if " and " in lower:
-            op = "AND"; sep = " and "
-        elif " or " in lower:
-            op = "OR"; sep = " or "
-        else:
-            return None
-
-        parts = split_top_level(lp, sep)
-        if len(parts) < 2:
-            return None
-
-        child_specs = []
-        for part in parts:
-            atomic = LogicSpec.from_prompt(part)
-            if atomic:
-                child_specs.append(atomic)
-                continue
-            # Try recursive (this may call LLM) but be conservative
-            nested = None
-            try:
-                nested = self.analyze(part)
-            except Exception:
-                nested = None
-            if nested:
-                child_specs.append(nested)
-            else:
-                return None
-
-        child_dicts: List[Dict[str, Any]] = [c.model_dump() if hasattr(c, "model_dump") else c.__dict__ for c in child_specs]
-        composite = {"logic_type": op, "target": None, "children": child_dicts}
-        spec = LogicSpec(**composite)
-        unify_alphabets_for_spec(spec)
-        return spec
-
     def analyze(self, user_prompt: str) -> LogicSpec:
-        print(f"\n[Agent 1] Analyzing Request: '{user_prompt}'")
-        # Fast local parse attempt
+        """
+        Turn a request into a LogicSpec.
+
+        Raises ValueError, with a message safe to show the user, when the request
+        is not fully understood, cannot be answered or is over a size limit.
+        Never guesses.
+        """
+        logger.info("[Analyst] Analyzing request: %r", user_prompt)
         try:
-            local_spec = self.try_local_composite_parse(user_prompt)
-            if local_spec:
-                print(f"   -> [Local Parse] Composite {local_spec.logic_type} parsed with {len(local_spec.children)} children")
-                return local_spec
-        except Exception as e:
-            print(f"   -> [Local Parse] failed: {e}")
-
-        # Heuristic atomic
-        heuristic = LogicSpec.from_prompt(user_prompt)
-        if heuristic:
-            print(f"   -> Detected Atomic (heuristic): {heuristic.logic_type}")
-            return heuristic
-
-        # Fallback to LLM (if available)
-        system_prompt = "You are a Logic Specialist. Output a JSON LogicSpec object with fields: logic_type, target, children (list)."
-        resp = self.call_ollama(system_prompt, user_prompt)
-        if resp:
-            try:
-                cleaned = resp.replace("```json", "").replace("```", "").strip()
-                data = json.loads(cleaned)
-                # Normalize keys if needed
-                if "type" in data and "logic_type" not in data:
-                    data["logic_type"] = data.pop("type")
-                if "constraints" in data and "children" not in data:
-                    data["children"] = data.pop("constraints")
-                spec = LogicSpec(**data)
-                unify_alphabets_for_spec(spec)
-                return spec
-            except Exception as e:
-                logger.warning(f"[Analyst] LLM parse failed: {e}")
-
-        # Absolute default
-        print("   -> [Default] Falling back to default LogicSpec CONTAINS '1'")
-        return LogicSpec(logic_type="CONTAINS", target="1", alphabet=["0", "1"])
+            return parse_prompt(user_prompt)
+        except NotUnderstood:
+            # A language model may offer a reading, if one is configured. It is
+            # marked unverified, so it is never reported as valid.
+            system_prompt = "You are a Logic Specialist. Output a JSON LogicSpec object with fields: logic_type, target, children (list)."
+            resp = self.call_ollama(system_prompt, user_prompt)
+            if resp:
+                try:
+                    cleaned = resp.replace("```json", "").replace("```", "").strip()
+                    data = json.loads(cleaned)
+                    # Normalize keys if needed
+                    if "type" in data and "logic_type" not in data:
+                        data["logic_type"] = data.pop("type")
+                    if "constraints" in data and "children" not in data:
+                        data["children"] = data.pop("constraints")
+                    spec = LogicSpec(**data)
+                    unify_alphabets_for_spec(spec)
+                    spec.unverified = True
+                    return spec
+                except Exception as e:
+                    logger.warning(f"[Analyst] LLM parse failed: {e}")
+            raise
 
 
 # --- ArchitectAgent: builds DFAs, supports N-ary combine with size checks ---
@@ -664,9 +644,8 @@ class ArchitectAgent(BaseAgent):
         """
         Generate a hash for atomic operation parameters.
         """
-        import hashlib
-        params_tuple = (logic_type, target, alphabet_tuple)
-        return hashlib.md5(str(params_tuple).encode()).hexdigest()
+        params_tuple = (CODE_VERSION, logic_type, target, alphabet_tuple)
+        return hashlib.sha256(str(params_tuple).encode()).hexdigest()
 
     def _get_cached_atomic_dfa(self, logic_type: str, target: str, alphabet_tuple: tuple) -> Optional[tuple]:
         """
@@ -733,105 +712,64 @@ class ArchitectAgent(BaseAgent):
                 "total_size_bytes": 0,
             }
 
-    def _build_atomic_dfa(self, logic_type: str, target: str, alphabet: List[str]) -> Optional[tuple]:
-        """
-        Build atomic DFA and cache it persistently.
-        """
+    def _construct(self, logic_type: str, target: str, alphabet: List[str]) -> Dict[str, Any]:
+        """Run the builder for one condition. Raises ValueError if it cannot be built."""
         t = target or ""
 
-        try:
-            if logic_type == "STARTS_WITH":
-                d = build_starts_with_dfa(alphabet, t)
-                return tuple(d.items())  # Convert dict to hashable tuple
-            if logic_type == "CONTAINS":
-                d = build_substring_dfa(alphabet, t)
-                return tuple(d.items())
-            if logic_type == "ENDS_WITH":
-                d = build_substring_dfa(alphabet, t, match_at_end_only=True)
-                return tuple(d.items())
-            if logic_type == "NO_CONSECUTIVE":
-                d = build_no_consecutive_dfa(alphabet, t)
-                return tuple(d.items())
-            if logic_type == "EXACT_LENGTH":
-                d = build_exact_length_dfa(alphabet, int(t))
-                return tuple(d.items())
-            if logic_type == "MIN_LENGTH":
-                d = build_min_length_dfa(alphabet, int(t))
-                return tuple(d.items())
-            if logic_type == "MAX_LENGTH":
-                d = build_max_length_dfa(alphabet, int(t))
-                return tuple(d.items())
-            if logic_type == "LENGTH_MOD":
-                r_str, k_str = t.split(":")
-                k = int(k_str); r = int(r_str)
-                d = build_length_mod_k_dfa(alphabet, k, r)
-                return tuple(d.items())
-            if logic_type == "COUNT_MOD":
-                # t expected "symbol:r:k"
-                sym, r_str, k_str = t.split(":")
-                d = build_count_mod_k_dfa(alphabet, sym, int(k_str), int(r_str))
-                return tuple(d.items())
-            if logic_type == "DIVISIBLE_BY":
-                d = build_divisible_by_dfa(alphabet, int(t))
-                return tuple(d.items())
-            if logic_type == "PRODUCT_EVEN":
-                d = build_product_even_dfa(alphabet)
-                return tuple(d.items())
+        if logic_type == "STARTS_WITH":
+            return build_starts_with_dfa(alphabet, t)
+        if logic_type == "CONTAINS":
+            return build_substring_dfa(alphabet, t)
+        if logic_type == "ENDS_WITH":
+            return build_substring_dfa(alphabet, t, match_at_end_only=True)
+        if logic_type == "NO_CONSECUTIVE":
+            return build_no_consecutive_dfa(alphabet, t)
+        if logic_type == "EXACT_LENGTH":
+            return build_exact_length_dfa(alphabet, int(t))
+        if logic_type == "MIN_LENGTH":
+            return build_min_length_dfa(alphabet, int(t))
+        if logic_type == "MAX_LENGTH":
+            return build_max_length_dfa(alphabet, int(t))
+        if logic_type == "LENGTH_MOD":  # "r:k"
+            r_str, k_str = t.split(":")
+            return build_length_mod_k_dfa(alphabet, int(k_str), int(r_str))
+        if logic_type == "COUNT_MOD":  # "symbol:r:k"
+            sym, r_str, k_str = t.split(":")
+            return build_count_mod_k_dfa(alphabet, sym, int(k_str), int(r_str))
+        if logic_type in ("EVEN_COUNT", "ODD_COUNT"):
+            if not t:
+                raise ValueError("The symbol to count is missing.")
+            return build_count_mod_k_dfa(alphabet, t, k=2, r=int(logic_type == "ODD_COUNT"))
+        if logic_type in ("MIN_COUNT", "MAX_COUNT"):  # "symbol:n"
+            symbol, count_str = t.split(":")
+            builder = build_min_count_dfa if logic_type == "MIN_COUNT" else build_max_count_dfa
+            return builder(alphabet, symbol, int(count_str))
+        if logic_type in ("DIVISIBLE_BY", "EVEN_NUMBER"):
+            # The builder reads the i-th symbol as the digit i; refuse other readings.
+            base, digit = DeterministicValidator._radix(alphabet)
+            if base != len(alphabet) or any(digit[sym] != i for i, sym in enumerate(alphabet)):
+                raise ValueError("Divisibility needs a number base: binary, ternary, decimal or hexadecimal digits.")
+            return build_divisible_by_dfa(alphabet, 2 if logic_type == "EVEN_NUMBER" else int(t))
+        if logic_type == "PRODUCT_EVEN":
+            return build_product_even_dfa(alphabet)
 
-            # Parity counting: EVEN_COUNT / ODD_COUNT
-            if logic_type in ["EVEN_COUNT", "ODD_COUNT"]:
-                # Use count_mod_k with k=2, r=0 for EVEN, r=1 for ODD
-                r = 0 if logic_type == "EVEN_COUNT" else 1
-                t_val = t or "1"  # Default target if not provided
-                d = build_count_mod_k_dfa(alphabet, t_val, k=2, r=r)
-                return tuple(d.items())
+        # Complements
+        positive = {
+            "NOT_STARTS_WITH": "STARTS_WITH", "NOT_ENDS_WITH": "ENDS_WITH", "NOT_CONTAINS": "CONTAINS",
+            "NOT_DIVISIBLE_BY": "DIVISIBLE_BY", "PRODUCT_ODD": "PRODUCT_EVEN",
+        }.get(logic_type)
+        if positive:
+            inner = DFA(**self._construct(positive, t, alphabet))
+            return self.product_engine.invert(inner).model_dump()
 
-            # Count-based operations: MIN_COUNT and MAX_COUNT
-            if logic_type == "MIN_COUNT":
-                # t expected "symbol:count"
-                if ":" in t:
-                    symbol, count_str = t.split(":")
-                    count = int(count_str)
-                    d = build_min_count_dfa(alphabet, symbol, count)
-                    return tuple(d.items())
-            if logic_type == "MAX_COUNT":
-                # t expected "symbol:count"
-                if ":" in t:
-                    symbol, count_str = t.split(":")
-                    count = int(count_str)
-                    d = build_max_count_dfa(alphabet, symbol, count)
-                    return tuple(d.items())
+        raise ValueError(f"Unsupported condition: {logic_type}")
 
-            # NOT operations that have their own builders
-            if logic_type == "NOT_STARTS_WITH":
-                starts_dfa_dict = build_starts_with_dfa(alphabet, t)
-                starts_dfa = DFA(**starts_dfa_dict)
-                inverted_dfa = self.product_engine.invert(starts_dfa)
-                return tuple(inverted_dfa.model_dump().items())
-            if logic_type == "NOT_ENDS_WITH":
-                ends_dfa_dict = build_substring_dfa(alphabet, t, match_at_end_only=True)
-                ends_dfa = DFA(**ends_dfa_dict)
-                inverted_dfa = self.product_engine.invert(ends_dfa)
-                return tuple(inverted_dfa.model_dump().items())
-            if logic_type == "NOT_CONTAINS":
-                contains_dfa_dict = build_substring_dfa(alphabet, t)
-                contains_dfa = DFA(**contains_dfa_dict)
-                inverted_dfa = self.product_engine.invert(contains_dfa)
-                return tuple(inverted_dfa.model_dump().items())
-
-        except Exception as e:
-            logger.warning(f"[Architect] Atomic builder failed for {logic_type} {t}: {e}")
-            # Return a default rejecting DFA as tuple
-            states = ("q0",)
-            alphabet_tuple = tuple(alphabet)
-            transitions = (("q0", {sym: "q0" for sym in alphabet}),)
-            start_state = "q0"
-            accept_states = ()
-            return ("states", states), ("alphabet", alphabet_tuple), ("transitions", transitions), ("start_state", start_state), ("accept_states", accept_states)
-
-        # Explicitly reject unsupported logic types rather than silently returning None
-        raise ValueError(f"Unsupported atomic logic type for cache: {logic_type} (target: {t})")
-
+    def _build_atomic_dfa(self, logic_type: str, target: str, alphabet: List[str]) -> tuple:
+        """
+        Build an atomic DFA as a tuple of items, the form that is cached.
+        A failed build raises, so that nothing wrong is ever cached.
+        """
+        return tuple(self._construct(logic_type, target, alphabet).items())
 
     def design(self, spec: LogicSpec) -> DFA:
         """
@@ -840,50 +778,15 @@ class ArchitectAgent(BaseAgent):
 
         For composite operations, the unified alphabet is propagated down
         to all children before building them to maintain consistent symbol spaces.
+
+        Raises ValueError if the spec is over a size limit or cannot be built.
         """
-        # For atomic operations, try to use the persistent cache
-        if not spec.children and spec.logic_type not in ["AND", "OR", "NOT"]:  # Atomic operation
-            # Convert to hashable types for caching
-            alphabet_tuple = tuple(sorted(spec.alphabet)) if spec.alphabet else ('0', '1')
+        check_spec(spec)
 
-            logger.info(f"[Architect] Design atomic: logic_type={spec.logic_type}, target={(spec.target or '')[:30]}")
-
-            # Try cache first
-            cached_result = self._get_cached_atomic_dfa(spec.logic_type, spec.target or "", alphabet_tuple)
-            if cached_result is not None:
-                # Cache hit
-                logger.info(f"[Architect] Cache hit for {spec.logic_type}")
-                result_dict = dict(cached_result)
-                return DFA(**result_dict)
-
-            # Cache miss - build and store
-            logger.info(f"[Architect] Cache miss for {spec.logic_type}")
-            try:
-                result_tuple = self._build_atomic_dfa(spec.logic_type, spec.target or "", list(alphabet_tuple))
-                if result_tuple is not None:
-                    # Store in cache
-                    self._set_cached_atomic_dfa(spec.logic_type, spec.target or "", alphabet_tuple, result_tuple)
-                    result_dict = dict(result_tuple)
-                    return DFA(**result_dict)
-                else:
-                    logger.warning(f"[Architect] build_atomic returned None for {spec.logic_type}")
-            except Exception as e:
-                logger.info(f"[Architect] Atomic build failed for {spec.logic_type}, computing normally: {e}")
-                # If build fails, continue with normal computation
-        else:
-            logger.info(f"[Architect] Design composite or children: {spec.logic_type}, has_children={bool(spec.children)}")
-
-        # Composite handling (unchanged from original)
         if spec.logic_type == "NOT":
-            if not spec.children:
-                raise ValueError("'NOT' node missing children")
-
             # Propagate parent's alphabet to child before building
-            full_alphabet = spec.alphabet or ['0', '1']
-            self._propagate_alphabet_down(spec.children[0], full_alphabet)
-
-            child_dfa = self.design(spec.children[0])
-            return self.product_engine.invert(child_dfa)
+            self._propagate_alphabet_down(spec.children[0], spec.alphabet or ['0', '1'])
+            return self.product_engine.invert(self.design(spec.children[0]))
 
         if spec.logic_type in ["AND", "OR"]:
             # Propagate unified alphabet down to all children first so all partial DFAs share the same symbol space
@@ -895,143 +798,56 @@ class ArchitectAgent(BaseAgent):
 
             # Flatten children (LogicSpec objects)
             flat = flatten_children(spec)
-            if not flat:
-                flat = spec.children
-
-            # Re-apply alphabet to flattened children (in case flattening pulled in new children)
-            for c in flat:
-                self._propagate_alphabet_down(c, full_alphabet)
 
             # Estimate growth
-            estimated = 1
-            for c in flat:
-                estimated *= max(1, estimate_states_for_spec(c))
-                if estimated > self.max_product_states:
-                    raise ValueError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
+            estimated = _product_estimate(flat)
+            if estimated > self.max_product_states:
+                raise PromptError(f"Product size estimate too large: {estimated} states (threshold={self.max_product_states})")
+            if estimated * len(full_alphabet) > MAX_PRODUCT_CELLS:
+                raise PromptError(f"Product size estimate too large: {estimated} states over "
+                                 f"{len(full_alphabet)} symbols. Use fewer conditions or smaller numbers.")
 
-            # Build DFAs for children
-            child_dfas = []
-            for c in flat:
-                dfa = self.design(c)
-                child_dfas.append((c, dfa))
-
-            # Sort by size to combine small first (optimization)
-            child_dfas.sort(key=lambda pair: len(pair[1].states))
-            current = child_dfas[0][1]
-
-            for _, nxt in child_dfas[1:]:
-                inter_est = len(current.states) * len(nxt.states)
-                if inter_est > self.max_product_states:
-                    raise ValueError(f"Intermediate product would exceed safe size ({inter_est} > {self.max_product_states}).")
+            # Build DFAs for children, combining small first (optimization)
+            child_dfas = sorted((self.design(c) for c in flat), key=lambda d: len(d.states))
+            current = child_dfas[0]
+            for nxt in child_dfas[1:]:
                 current = self.product_engine.combine(current, nxt, spec.logic_type)
+                if len(current.states) > self.max_product_states:
+                    raise PromptError(f"Product is too large: {len(current.states)} states "
+                                     f"(threshold={self.max_product_states})")
 
             return current
 
-        # Atomic cases: build deterministic DFAs for common types (non-cached fallback)
-        lt = spec.logic_type
-        a = spec.alphabet or ['0', '1']
-        t = spec.target or ""
+        alphabet_tuple = tuple(sorted(spec.alphabet)) or ('0', '1')
+        target = spec.target or ""
 
-        try:
-            if lt == "STARTS_WITH":
-                d = build_starts_with_dfa(a, t)
-                return DFA(**d)
-            if lt == "CONTAINS":
-                d = build_substring_dfa(a, t)
-                return DFA(**d)
-            if lt == "ENDS_WITH":
-                d = build_substring_dfa(a, t, match_at_end_only=True)
-                return DFA(**d)
-            if lt == "NOT_CONTAINS":
-                # Build CONTAINS DFA then invert via product engine (includes complete_dfa)
-                contains_dfa_dict = build_substring_dfa(a, t)
-                contains_dfa = DFA(**contains_dfa_dict)
-                return self.product_engine.invert(contains_dfa)
-            if lt == "NO_CONSECUTIVE":
-                d = build_no_consecutive_dfa(a, t)
-                return DFA(**d)
-            if lt == "EXACT_LENGTH":
-                d = build_exact_length_dfa(a, int(t))
-                return DFA(**d)
-            if lt == "MIN_LENGTH":
-                d = build_min_length_dfa(a, int(t))
-                return DFA(**d)
-            if lt == "MAX_LENGTH":
-                d = build_max_length_dfa(a, int(t))
-                return DFA(**d)
-            if lt == "LENGTH_MOD":
-                r_str, k_str = t.split(":")
-                k = int(k_str); r = int(r_str)
-                d = build_length_mod_k_dfa(a, k, r)
-                return DFA(**d)
-            if lt == "COUNT_MOD":
-                # t expected "symbol:r:k"
-                sym, r_str, k_str = t.split(":")
-                d = build_count_mod_k_dfa(a, sym, int(k_str), int(r_str))
-                return DFA(**d)
-            if lt == "DIVISIBLE_BY":
-                d = build_divisible_by_dfa(a, int(t))
-                return DFA(**d)
-            if lt == "PRODUCT_EVEN":
-                d = build_product_even_dfa(a)
-                return DFA(**d)
+        if spec.logic_type in BUILDABLE_TYPES:
+            logger.info(f"[Architect] Design atomic: logic_type={spec.logic_type}, target={target[:30]}")
+            cached_result = self._get_cached_atomic_dfa(spec.logic_type, target, alphabet_tuple)
+            if cached_result is not None:
+                return DFA(**dict(cached_result))
+            try:
+                result_tuple = self._build_atomic_dfa(spec.logic_type, target, list(alphabet_tuple))
+                self._set_cached_atomic_dfa(spec.logic_type, target, alphabet_tuple, result_tuple)
+                return DFA(**dict(result_tuple))
+            except ValueError:
+                raise
+            except Exception as e:
+                logger.warning(f"[Architect] Cache write or build failed, building directly: {e}")
+            return DFA(**self._construct(spec.logic_type, target, list(alphabet_tuple)))
 
-            # Parity counting: EVEN_COUNT / ODD_COUNT
-            if lt in ["EVEN_COUNT", "ODD_COUNT"]:
-                # Use count_mod_k with k=2, r=0 for EVEN, r=1 for ODD
-                r = 0 if lt == "EVEN_COUNT" else 1
-                d = build_count_mod_k_dfa(a, t, k=2, r=r)
-                return DFA(**d)
-
-            # NOT_STARTS_WITH: build STARTS_WITH then invert via product engine
-            if lt == "NOT_STARTS_WITH":
-                starts_dfa_dict = build_starts_with_dfa(a, t)
-                starts_dfa = DFA(**starts_dfa_dict)
-                # Use product engine invert which includes complete_dfa()
-                return self.product_engine.invert(starts_dfa)
-
-            # NOT_ENDS_WITH: build ENDS_WITH then invert via product engine
-            if lt == "NOT_ENDS_WITH":
-                ends_dfa_dict = build_substring_dfa(a, t, match_at_end_only=True)
-                ends_dfa = DFA(**ends_dfa_dict)
-                # Use product engine invert which includes complete_dfa()
-                return self.product_engine.invert(ends_dfa)
-
-            # Count-based operations: MIN_COUNT and MAX_COUNT
-            if lt == "MIN_COUNT":
-                # t expected "symbol:count"
-                if ":" in t:
-                    symbol, count_str = t.split(":")
-                    count = int(count_str)
-                    # Build a DFA that counts occurrences of the symbol
-                    d = build_min_count_dfa(a, symbol, count)
-                    return DFA(**d)
-            if lt == "MAX_COUNT":
-                # t expected "symbol:count"
-                if ":" in t:
-                    symbol, count_str = t.split(":")
-                    count = int(count_str)
-                    # Build a DFA that counts occurrences of the symbol
-                    d = build_max_count_dfa(a, symbol, count)
-                    return DFA(**d)
-        except Exception as e:
-            logger.warning(f"[Architect] Atomic builder failed for {lt} {t}: {e}")
-
-        # Fallback: ask LLM to design a DFA (existing behavior)
+        # No builder for this type: ask the LLM. The validator will not call it valid.
         system_prompt = ("You are a DFA architect. Return a JSON object describing a DFA with keys: "
                          "states, start_state, accept_states, transitions. Do NOT include commentary.")
-        resp = self.call_ollama(system_prompt, f"Design DFA for: {spec.logic_type} {spec.target or ''}")
+        resp = self.call_ollama(system_prompt, f"Design DFA for: {spec.logic_type} {target}")
         if resp:
             try:
                 cleaned = resp.replace("```json", "").replace("```", "").strip()
-                data = json.loads(cleaned)
-                return DFA(**data)
+                return DFA(**json.loads(cleaned))
             except Exception as e:
                 logger.warning(f"[Architect] LLM DFA parse failed: {e}")
 
-        # As a last resort, return a trivial rejecting DFA
-        states = ["q0"]
-        return DFA(states=states, alphabet=a, transitions={"q0": {sym: "q0" for sym in a}}, start_state="q0", accept_states=[])
+        raise ValueError(f"Unsupported condition: {spec.logic_type}")
 
 
 class VisionAgent:
