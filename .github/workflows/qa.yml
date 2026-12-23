@@ -231,21 +231,6 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r backend/src/requirements.txt
 
-      # A gate that cannot fail is worse than none: give it one wrong expectation first.
-      - name: Check that a QA failure fails the step
-        working-directory: backend/qa
-        run: |
-          printf '%s\n' \
-            'prompt,category,expected_type,difficulty,must_accept,must_reject,is_contradiction' \
-            "ends with '01',selftest,ENDS_WITH,easy,,01,false" > selftest.csv
-          code=0
-          python batch_verify.py --input selftest.csv --output selftest_results.csv > selftest.log 2>&1 || code=$?
-          if [ "$code" -ne 1 ] || ! grep -q ',ORACLE_FAIL,' selftest_results.csv; then
-            cat selftest.log
-            echo "The QA script did not report a wrong answer as a failure (exit $code)."
-            exit 1
-          fi
-
       - name: Generate test cases
         working-directory: backend/qa
         run: python generate_tests.py --output qa_tests.csv --count "$TEST_COUNT"
@@ -258,6 +243,23 @@ jobs:
             --output qa_results.csv \
             --save-failures \
             2>&1 | tee qa_output.log
+
+      # A gate that cannot fail is worse than none: give it one wrong expectation.
+      # Runs after the QA pipeline so that a broken gate does not hide its results.
+      - name: Check that a QA failure fails the step
+        if: ${{ !cancelled() }}
+        working-directory: backend/qa
+        run: |
+          printf '%s\n' \
+            'prompt,category,expected_type,difficulty,must_accept,must_reject,is_contradiction' \
+            "ends with '01',selftest,ENDS_WITH,easy,,01,false" > selftest.csv
+          code=0
+          python batch_verify.py --input selftest.csv --output selftest_results.csv > selftest.log 2>&1 || code=$?
+          if [ "$code" -ne 1 ] || ! grep -q ',ORACLE_FAIL,' selftest_results.csv; then
+            cat selftest.log
+            echo "The QA script did not report a wrong answer as a failure (exit $code)."
+            exit 1
+          fi
 
       - name: Upload test artifacts
         if: always()
