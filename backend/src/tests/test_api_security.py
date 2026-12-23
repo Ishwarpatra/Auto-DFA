@@ -4,16 +4,19 @@ API security tests: authentication, request limits, rate limiting and time limit
 
 import asyncio
 import importlib.util
+import json
 import os
 import threading
 from unittest.mock import DEFAULT, MagicMock, patch
 
+import fastapi.routing
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 import api
 from api import app
+from core.models import DFA
 
 KEY = "test-secret-key"
 AUTH = {"X-API-Key": KEY}
@@ -130,11 +133,15 @@ class TestOracleLimits:
 # ---------------------------------------------------------------------------
 
 class TestBodySizeLimit:
-    @pytest.mark.parametrize("path", [
-        "/generate", "/export/json", "/export/dot", "/oracle/verify",
+    @pytest.mark.parametrize("path, size", [
+        ("/generate", 70_000),
+        ("/export/json", 70_000),
+        ("/export/dot", 70_000),
+        # The oracle's limit is higher: its largest legal request is bigger.
+        ("/oracle/verify", 700_000),
     ])
-    def test_oversized_json_body_refused(self, client, system, path):
-        response = client.post(path, json={"prompt": "a" * 70_000})
+    def test_oversized_json_body_refused(self, client, system, path, size):
+        response = client.post(path, json={"prompt": "a" * size})
         assert response.status_code == 413
         assert response.json()["detail"]["error_type"] == "PayloadTooLarge"
         system.analyst.analyze.assert_not_called()
@@ -204,6 +211,24 @@ class TestKeyComparison:
             )
         assert response.status_code == 401
 
+    def test_non_ascii_key_sent_as_latin_1_still_matches(self, system):
+        # httpx.ASGITransport hands the header bytes over as they are;
+        # TestClient re-encodes them as UTF-8.
+        app.state.system = system
+        sent = "cl\u00e9".encode("latin-1")
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+                return await c.post(
+                    "/generate", json={"prompt": "ends with 1"}, headers={"X-API-Key": sent}
+                )
+
+        with patch("api.API_KEY", "cl\u00e9"):
+            response = asyncio.run(scenario())
+        assert sent in [value for _, value in response.request.headers.raw]
+        assert response.status_code == 200
+
 
 # ---------------------------------------------------------------------------
 # B04: the server says clearly whether authentication is on
@@ -220,13 +245,21 @@ def _import_api_with(env):
 
 class TestAuthConfiguration:
     @pytest.mark.parametrize("blank", ["", "   "])
-    def test_blank_api_key_means_unset(self, blank):
-        # docker-compose's `API_KEY=${API_KEY:-}` yields an empty string, which
-        # used to refuse every client except one sending an empty header.
-        assert _import_api_with({"API_KEY": blank}).API_KEY is None
+    @pytest.mark.parametrize("headers", [{}, {"X-API-Key": ""}, {"X-API-Key": "x"}])
+    def test_blank_api_key_keeps_authentication_on(self, client, blank, headers):
+        # A key that is set but blank is a configuration mistake: refuse everyone,
+        # including a client that sends an empty header to match it.
+        configured = _import_api_with({"API_KEY": blank}).API_KEY
+        assert configured == blank
+        with patch("api.API_KEY", configured):
+            response = client.post("/generate", json={"prompt": "a"}, headers=headers)
+        assert response.status_code == 401
 
-    def test_api_key_is_stripped(self):
-        assert _import_api_with({"API_KEY": "abc\n"}).API_KEY == "abc"
+    def test_startup_warns_about_a_blank_key(self, system, caplog):
+        with patch("api.API_KEY", ""), patch("api.DFAGeneratorSystem", return_value=system):
+            with TestClient(app):
+                pass
+        assert "set but blank" in caplog.text
 
     def test_startup_warns_when_authentication_is_off(self, system, caplog):
         with patch("api.API_KEY", None), patch("api.DFAGeneratorSystem", return_value=system):
@@ -446,3 +479,145 @@ class TestRejectedPrompts:
         response = client.post(path, json={"prompt": "xyz"})
         assert response.status_code == 400
         assert "OracleRequest" not in response.text
+
+
+def test_largest_legal_oracle_request_is_not_refused_as_too_large(client):
+    # Every field at its limit, in the longest JSON spelling: \ud83d\ude00 per character.
+    symbol = "\U0001F600"
+    body = {
+        "op_type": "NOT_STARTS_WITH",
+        "pattern": symbol * 50,
+        "alphabet": [chr(ord(symbol) + i) for i in range(36)],
+        "test_strings": [symbol * 100] * 500,
+    }
+    response = client.post(
+        "/oracle/verify",
+        content=json.dumps(body, indent=4),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert len(response.json()["test_results"]) == 500
+
+
+# ---------------------------------------------------------------------------
+# B02: serialising the answer is slow work too
+# ---------------------------------------------------------------------------
+
+class _SlowToSerialise(dict):
+    """A DFA dump that takes a while to turn into JSON."""
+
+    def __init__(self, data, release):
+        super().__init__(data)
+        self.release = release
+
+    def items(self):
+        self.release.wait(2)
+        return super().items()
+
+
+@pytest.fixture
+def slow_dump(system):
+    release = threading.Event()
+    dfa = system.architect.design.return_value
+    dfa.model_dump.return_value = _SlowToSerialise(dfa.model_dump.return_value, release)
+    yield release
+    release.set()
+
+
+@pytest.fixture
+def diagram_reader():
+    """Vision and describer agents that succeed."""
+    dfa = DFA(
+        states=["q0"], alphabet=["0"], transitions={"q0": {"0": "q0"}},
+        start_state="q0", accept_states=["q0"],
+    )
+    with patch("api.VisionAgent") as vision, patch("api.DescriberAgent") as describer:
+        vision.return_value.process_image.return_value = dfa
+        describer.return_value.describe.return_value = "Accepts every string of 0s."
+        yield
+
+
+class TestSerialisationStaysOffTheEventLoop:
+    @pytest.mark.parametrize("path", WORK_PATHS)
+    def test_fastapi_is_left_nothing_to_serialise(self, client, diagram_reader, path):
+        with patch("fastapi.routing.serialize_response",
+                   wraps=fastapi.routing.serialize_response) as on_loop:
+            response = client.post(path, **_request_for(path))
+        assert response.status_code == 200
+        on_loop.assert_not_called()
+
+    @pytest.mark.parametrize("path", ["/generate", "/export/json"])
+    def test_health_is_answered_while_the_answer_is_serialised(self, system, slow_dump, path):
+        app.state.system = system
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+                work = asyncio.create_task(c.post(path, **_request_for(path)))
+                await asyncio.sleep(0.1)
+                health = await c.get("/health")
+                still_working = not work.done()
+                slow_dump.set()
+                await work
+                return health.status_code, still_working
+
+        assert asyncio.run(scenario()) == (200, True)
+
+    @pytest.mark.parametrize("path", ["/generate", "/export/json"])
+    def test_the_time_limit_covers_serialisation(self, client, slow_dump, path):
+        with patch("api.compute_pool", api.WorkPool(workers=1, max_pending=1, timeout=0.1)):
+            response = client.post(path, **_request_for(path))
+        assert response.status_code == 504
+
+
+def test_failure_after_the_time_limit_is_logged(client, system, caplog):
+    release = threading.Event()
+
+    def fail_late(prompt):
+        release.wait(2)
+        raise RuntimeError("cache exploded")
+
+    system.analyst.analyze.side_effect = fail_late
+    pool = api.WorkPool(workers=1, max_pending=1, timeout=0.1)
+    with patch("api.compute_pool", pool):
+        assert client.post("/generate", json={"prompt": "a"}).status_code == 504
+    assert "cache exploded" not in caplog.text
+    release.set()
+    pool._executor.shutdown(wait=True)
+    assert "cache exploded" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# No unchecked answer may be marked valid or exported
+# ---------------------------------------------------------------------------
+
+def test_a_diagram_reading_is_never_marked_valid(client, diagram_reader):
+    data = client.post("/reverse-engineer", **_request_for("/reverse-engineer")).json()
+    assert data["success"] is True
+    assert data["valid"] is False
+    assert "not compared with the image" in data["message"]
+    assert data["dfa"]["states"] == ["q0"]
+
+
+@pytest.mark.parametrize("path", ["/export/json", "/export/dot"])
+def test_a_rejected_dfa_is_not_exported(client, system, path):
+    system.validator.validate.return_value = (False, "'1' should be accepted.")
+    response = client.post(path, json={"prompt": "ends with 1"})
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["error_type"] == "DFAValidationError"
+    assert "'1' should be accepted." in detail["hint"]
+    assert "content-disposition" not in response.headers
+    assert "transitions" not in response.text and "digraph" not in response.text
+    system.validator.validate.assert_called_once()
+
+
+@pytest.mark.parametrize("path", ["/export/json", "/export/dot"])
+@pytest.mark.parametrize("stage", ["analyze", "design"])
+def test_export_refuses_a_prompt_exactly_as_generate_does(client, system, path, stage):
+    agent = system.analyst if stage == "analyze" else system.architect
+    getattr(agent, stage).side_effect = ValueError("I only understood 'even number of 1s'.")
+    generated = client.post("/generate", json={"prompt": "xyz"})
+    exported = client.post(path, json={"prompt": "xyz"})
+    assert generated.status_code == 400
+    assert (exported.status_code, exported.json()) == (generated.status_code, generated.json())

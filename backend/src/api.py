@@ -72,8 +72,9 @@ def client_address(request: Request) -> str:
 limiter = Limiter(key_func=client_address)
 
 # --- API Key Auth (optional) ---
-# Set API_KEY to enable auth. Unset or blank = disabled.
-API_KEY = os.environ.get("API_KEY", "").strip() or None
+# Set API_KEY to enable auth; unset = disabled. A key that is set but blank is a
+# configuration mistake, and every request to a protected endpoint is refused.
+API_KEY = os.environ.get("API_KEY")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -81,8 +82,11 @@ async def verify_api_key(api_key: Optional[str] = Security(api_key_header)):
     """Validate API key if API_KEY env var is set. No-op when unset."""
     if API_KEY is None:
         return  # Auth disabled
-    # Constant-time comparison. Header text is latin-1, which gives back the raw bytes.
-    if api_key is None or not hmac.compare_digest(api_key.encode("latin-1"), API_KEY.encode("utf-8")):
+    # Constant-time comparison of the two strings. surrogatepass: an environment
+    # value that is not valid text must give a 401, not a crash.
+    if api_key is None or not API_KEY.strip() or not hmac.compare_digest(
+        api_key.encode("utf-8", "surrogatepass"), API_KEY.encode("utf-8", "surrogatepass")
+    ):
         raise HTTPException(
             status_code=401,
             detail={
@@ -126,6 +130,10 @@ async def lifespan(app: FastAPI):
             "API_KEY is not set: authentication is OFF and anyone who can reach "
             "this port can use the API."
         )
+    elif not API_KEY.strip():
+        logger.warning(
+            "API_KEY is set but blank: every request to a protected endpoint will be refused."
+        )
     logger.info("Initializing DFA Generator System...")
     try:
         app.state.system = DFAGeneratorSystem()
@@ -167,6 +175,17 @@ MAX_JSON_BODY_BYTES = 64 * 1024
 MAX_UPLOAD_BODY_BYTES = MAX_IMAGE_SIZE_BYTES + 64 * 1024
 MAX_REPORTED_ERRORS = 5
 
+MAX_ORACLE_PATTERN_LENGTH = 50
+MAX_ORACLE_SYMBOLS = 36
+MAX_ORACLE_TEST_STRINGS = 500
+MAX_ORACLE_STRING_LENGTH = 100
+MAX_ORACLE_EXACT_LENGTH = 1000
+# JSON can spell one character in 12 bytes (a surrogate pair of \uXXXX escapes),
+# so the largest legal oracle request is well over the general limit.
+MAX_ORACLE_BODY_BYTES = (
+    MAX_JSON_BODY_BYTES + 12 * MAX_ORACLE_STRING_LENGTH * MAX_ORACLE_TEST_STRINGS
+)
+
 
 def _too_large_detail(limit: int) -> Dict[str, str]:
     return {
@@ -192,8 +211,10 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        is_upload = scope["path"].rstrip("/") == "/reverse-engineer"
-        limit = MAX_UPLOAD_BODY_BYTES if is_upload else MAX_JSON_BODY_BYTES
+        limit = {
+            "/reverse-engineer": MAX_UPLOAD_BODY_BYTES,
+            "/oracle/verify": MAX_ORACLE_BODY_BYTES,
+        }.get(scope["path"].rstrip("/"), MAX_JSON_BODY_BYTES)
 
         declared = dict(scope["headers"]).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
@@ -306,6 +327,7 @@ class ReverseEngineerResponse(BaseModel):
     grammar_formatted: Optional[str] = None
     description: Optional[str] = None
     valid: bool = False
+    message: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -363,6 +385,15 @@ class WorkPool:
             return await asyncio.wait_for(asyncio.wrap_future(future), self.timeout)
         except asyncio.TimeoutError:
             logger.warning(f"[API] {func.__name__} exceeded {self.timeout}s")
+
+            def log_late_failure(job):
+                if not job.cancelled() and job.exception() is not None:
+                    logger.error(
+                        f"[API] {func.__name__} failed after its request timed out",
+                        exc_info=job.exception()
+                    )
+
+            future.add_done_callback(log_late_failure)
             raise HTTPException(
                 status_code=504,
                 detail={
@@ -377,6 +408,18 @@ compute_pool = WorkPool(workers=4, max_pending=32, timeout=10)
 # Image reading waits on an outside AI service, so it gets its own threads.
 # The time limit stays under nginx's default 60s proxy_read_timeout.
 vision_pool = WorkPool(workers=2, max_pending=6, timeout=55)
+
+
+# Returning a dict or model would make FastAPI serialise it on the event loop, so
+# every worker returns the finished bytes.
+def _json_bytes(data: Any) -> bytes:
+    return json.dumps(
+        data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def _json_response(body: bytes) -> Response:
+    return Response(content=body, media_type="application/json")
 
 
 def _rejected_prompt(e: ValueError, hint: str) -> HTTPException:
@@ -446,7 +489,7 @@ def _generate(system: DFAGeneratorSystem, prompt: str, request_id: str, t_start:
     total_ms = round((time.time() - t_start) * 1000, 1)
     logger.info(f"[API][{request_id}] Done in {total_ms}ms (valid={is_valid})")
 
-    return {
+    return _json_bytes({
         "valid": is_valid,
         "message": error_msg if not is_valid else "DFA generated successfully",
         "dfa": dfa_obj.model_dump(),
@@ -455,21 +498,36 @@ def _generate(system: DFAGeneratorSystem, prompt: str, request_id: str, t_start:
             "total_ms": total_ms,
             **timings
         }
-    }
+    })
 
 
-def _export_json_content(system: DFAGeneratorSystem, prompt: str) -> str:
+def _design_for_export(system: DFAGeneratorSystem, prompt: str):
+    """Like _design, but a DFA the validator rejects is not handed out."""
     spec, dfa_obj, _ = _design(system, prompt)
-    is_valid, _ = system.validator.validate(dfa_obj, spec)
+    is_valid, error_msg = system.validator.validate(dfa_obj, spec)
+    if not is_valid:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "The generated automaton failed validation, so it was not exported.",
+                "error_type": "DFAValidationError",
+                "hint": str(error_msg)
+            }
+        )
+    return spec, dfa_obj
+
+
+def _export_json_content(system: DFAGeneratorSystem, prompt: str) -> bytes:
+    spec, dfa_obj = _design_for_export(system, prompt)
     return json.dumps({
-        "valid": is_valid,
+        "valid": True,
         "dfa": dfa_obj.model_dump(),
         "spec": spec.model_dump()
-    }, indent=2)
+    }, indent=2).encode("utf-8")
 
 
-def _export_dot_content(system: DFAGeneratorSystem, prompt: str) -> str:
-    _, dfa_obj, _ = _design(system, prompt)
+def _export_dot_content(system: DFAGeneratorSystem, prompt: str) -> bytes:
+    _, dfa_obj = _design_for_export(system, prompt)
 
     # Build DOT string
     dfa_data = dfa_obj.model_dump()
@@ -495,7 +553,7 @@ def _export_dot_content(system: DFAGeneratorSystem, prompt: str) -> str:
             lines.append(f'  "{src}" -> "{dest}" [label="{label}"];')
 
     lines.append("}")
-    return "\n".join(lines)
+    return "\n".join(lines).encode("utf-8")
 
 
 # --- API Endpoints ---
@@ -538,7 +596,9 @@ async def generate_dfa(request: Request, query: QueryRequest):
     system = get_system(request)
     
     try:
-        return await compute_pool.run(_generate, system, query.prompt, request_id, t_start)
+        return _json_response(
+            await compute_pool.run(_generate, system, query.prompt, request_id, t_start)
+        )
         
     except HTTPException:
         # Re-raise HTTP exceptions as-is
@@ -648,7 +708,7 @@ async def export_dot(request: Request, query: QueryRequest):
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 
 
-def _read_diagram(base64_img: str) -> ReverseEngineerResponse:
+def _read_diagram(base64_img: str) -> bytes:
     """The three phases of /reverse-engineer. Blocking: call through vision_pool."""
     # Step 1: VisionAgent perception
     vision_agent = VisionAgent()
@@ -668,8 +728,10 @@ def _read_diagram(base64_img: str) -> ReverseEngineerResponse:
         grammar=grammar,
         grammar_formatted=grammar_formatted,
         description=description,
-        valid=True
-    )
+        # A well-formed machine is not necessarily the one in the picture.
+        valid=False,
+        message="The structure was checked, but the automaton was not compared with the image."
+    ).model_dump_json().encode("utf-8")
 
 
 @app.post("/reverse-engineer", response_model=ReverseEngineerResponse, dependencies=[Depends(verify_api_key)])
@@ -717,7 +779,7 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
         # Convert to base64
         base64_img = base64.b64encode(file_bytes).decode("utf-8")
 
-        return await vision_pool.run(_read_diagram, base64_img)
+        return _json_response(await vision_pool.run(_read_diagram, base64_img))
 
     except HTTPException:
         raise
@@ -758,13 +820,6 @@ async def root():
 # ---------------------------------------------------------------------------
 # Oracle endpoint: wraps core/oracle.py for production runtime monitoring
 # ---------------------------------------------------------------------------
-
-MAX_ORACLE_PATTERN_LENGTH = 50
-MAX_ORACLE_SYMBOLS = 36
-MAX_ORACLE_TEST_STRINGS = 500
-MAX_ORACLE_STRING_LENGTH = 100
-MAX_ORACLE_EXACT_LENGTH = 1000
-
 
 class OracleRequest(BaseModel):
     """Request model for oracle verification."""
@@ -813,10 +868,10 @@ async def oracle_verify(request: Request, body: OracleRequest):
 
     Use this for production runtime monitoring and DFA correctness assertions.
     """
-    return await compute_pool.run(_verify_with_oracle, body)
+    return _json_response(await compute_pool.run(_verify_with_oracle, body))
 
 
-def _verify_with_oracle(body: OracleRequest) -> Dict[str, Any]:
+def _verify_with_oracle(body: OracleRequest) -> bytes:
     from core.oracle import check_condition, get_oracle_strings
 
     # Classify provided test strings
@@ -830,14 +885,14 @@ def _verify_with_oracle(body: OracleRequest) -> Dict[str, Any]:
         body.op_type, body.pattern, body.alphabet
     )
 
-    return {
+    return _json_bytes({
         "op_type": body.op_type,
         "pattern": body.pattern,
         "alphabet": body.alphabet,
         "test_results": results,
         "oracle_accept_examples": accept_examples,
         "oracle_reject_examples": reject_examples,
-    }
+    })
 
 
 if __name__ == "__main__":
