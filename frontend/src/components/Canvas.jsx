@@ -1,13 +1,21 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import Diagram from "./Diagram";
 
 export default function Canvas({ data, loading, error }) {
   const panelRef = useRef(null);
+  const rootRef = useRef(null);
+
+  // On a narrow screen the canvas is below the form: bring each result into view.
+  useEffect(() => {
+    if ((data || loading || error) && window.matchMedia("(max-width: 768px)").matches) {
+      rootRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [data, loading, error]);
 
   // Render empty state
   if (!data && !loading && !error) {
     return (
-      <div className="canvas-container">
+      <div ref={rootRef} className="canvas-container">
         <div className="canvas-frame">
           <div className="canvas-empty">
             <span className="canvas-empty-icon">◇</span>
@@ -22,7 +30,7 @@ export default function Canvas({ data, loading, error }) {
   // Render loading state
   if (loading) {
     return (
-      <div className="canvas-container">
+      <div ref={rootRef} className="canvas-container">
         <div className="canvas-frame">
           <div className="loading-overlay">
             <div className="loading-spinner"></div>
@@ -36,7 +44,7 @@ export default function Canvas({ data, loading, error }) {
   // Render error state
   if (error) {
     return (
-      <div className="canvas-container">
+      <div ref={rootRef} className="canvas-container">
         <div className="canvas-frame">
           <div className="error-message">
             <span className="error-icon" role="img" aria-label="Error">⚠</span>
@@ -49,7 +57,7 @@ export default function Canvas({ data, loading, error }) {
 
   // Render DFA
   return (
-    <div className="canvas-container">
+    <div ref={rootRef} className="canvas-container">
       <div className="canvas-frame">
         <Diagram dfa={data.dfa} panelRef={panelRef} />
       </div>

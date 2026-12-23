@@ -399,6 +399,20 @@
 
 /* ===== RESPONSIVE ===== */
 @media (max-width: 768px) {
+  /* Stacked layout: the page scrolls, so the diagram is not stuck below the fold */
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+  }
+
+  .app-container {
+    height: auto;
+    min-height: 100vh;
+    width: 100%;
+    overflow: visible;
+  }
+
   .sidebar {
     width: 100%;
     height: auto;
@@ -411,11 +425,24 @@
   }
 
   .canvas-container {
-    /* Ensure minimum viewport height for diagram canvas in stacked mobile layout */
-    min-height: 60vh;
+    flex: none;
   }
 
   .canvas-frame {
+    flex: none;
+    height: 65vh;
     margin: 12px;
+  }
+
+  /* Below the diagram instead of on top of it */
+  .dfa-info {
+    position: static;
+    margin: 0 12px 12px;
+  }
+
+  .zoom-controls {
+    flex-direction: row;
+    bottom: 8px;
+    left: 8px;
   }
 }
