@@ -4,8 +4,8 @@ services:
   # Backend API Service
   backend:
     build:
-      context: ./backend/src
-      dockerfile: Dockerfile
+      context: ./backend
+      dockerfile: src/Dockerfile
     container_name: autodfa-backend
     ports:
       - "8000:8000"
