@@ -181,7 +181,9 @@ class TestReverseEngineerEndpoint(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertTrue(data["success"])
-        self.assertTrue(data["valid"])
+        # Only the structure is checked, never the match with the image, so not "valid".
+        self.assertFalse(data["valid"])
+        self.assertIn("not compared with the image", data["message"])
         self.assertIn("dfa", data)
         self.assertIn("grammar", data)
         self.assertIn("grammar_formatted", data)
