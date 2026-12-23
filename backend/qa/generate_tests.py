@@ -123,14 +123,10 @@ def get_random_pattern(chars: List[str], length: int) -> str:
 
 def get_random_phrasing(op_type: str, pattern: str) -> str:
     """Get a random phrasing for the given operation type using synonyms from config."""
-    if op_type in SYNONYMS:
-        phrase_template = random.choice(SYNONYMS[op_type])
-        if "'" in phrase_template or '"' in phrase_template:
-            return phrase_template.replace("'", "").replace('"', "").replace(pattern, f"'{pattern}'")
-        else:
-            return f"{phrase_template} '{pattern}'"
-    else:
-        return f"{op_type} '{pattern}'"
+    # The pattern always follows the phrase. An apostrophe in the phrase itself
+    # ("doesn't contain") must not stop the pattern from being added.
+    phrase = random.choice(SYNONYMS[op_type]) if op_type in SYNONYMS else op_type
+    return f"{phrase} '{pattern}'"
 
 
 def get_context_header(alphabet_type: str = None) -> Tuple[str, List[str]]:
@@ -139,13 +135,13 @@ def get_context_header(alphabet_type: str = None) -> Tuple[str, List[str]]:
         alphabet_type = random.choice(["binary", "ternary", "decimal", "letter_binary"])
 
     if alphabet_type == "binary":
-        header = random.choice(CONTEXT_HEADERS["binary"])
+        header = random.choice(CONTEXT_HEADERS["binary"]).removeprefix("in ")
         return f"In the {header}, ", BINARY_CHARS
     elif alphabet_type == "ternary":
-        header = random.choice(CONTEXT_HEADERS["ternary"])
+        header = random.choice(CONTEXT_HEADERS["ternary"]).removeprefix("in ")
         return f"In the {header}, ", TERNARY_CHARS
     elif alphabet_type == "decimal":
-        header = random.choice(CONTEXT_HEADERS["decimal"])
+        header = random.choice(CONTEXT_HEADERS["decimal"]).removeprefix("in ")
         return f"For {header}, ", DECIMAL_CHARS
     elif alphabet_type == "letter_binary":
         return "For strings over alphabet {a, b}, ", LETTER_BINARY_CHARS
@@ -153,10 +149,15 @@ def get_context_header(alphabet_type: str = None) -> Tuple[str, List[str]]:
         return "", BINARY_CHARS
 
 
-def generate_range_query() -> Tuple[str, List[str], str, str, str, str]:
+def alphabet_header(alphabet: List[str]) -> str:
+    """State the alphabet, so that the expected strings and the DFA agree on it."""
+    return f"For strings over alphabet {{{', '.join(alphabet)}}}, "
+
+
+def generate_range_query() -> Tuple[str, str, int, int]:
     """
     Generate a range query that looks atomic but is actually composite.
-    Returns: (prompt, alphabet, op1, pat1, op2, pat2)
+    Returns: (prompt, counted symbol or "" for a length range, low, high)
     """
     range_type = random.choice(["length", "count"])
 
@@ -174,7 +175,7 @@ def generate_range_query() -> Tuple[str, List[str], str, str, str, str]:
         ]
 
         prompt = random.choice(range_exprs)
-        return prompt, BINARY_CHARS, "MIN_LENGTH", str(low), "MAX_LENGTH", str(high)
+        return prompt, "", low, high
 
     else:
         char = random.choice(BINARY_CHARS)
@@ -189,7 +190,7 @@ def generate_range_query() -> Tuple[str, List[str], str, str, str, str]:
         ]
 
         prompt = random.choice(count_exprs)
-        return prompt, BINARY_CHARS, "EXACT_LENGTH", str(low), "EXACT_LENGTH", str(high)
+        return prompt, char, low, high
 
 
 # =============================================================================
@@ -215,6 +216,8 @@ def generate_atomic_pattern_tests(count: int) -> List[Dict[str, Any]]:
             length = random.randint(1, 8)
             pattern = get_random_pattern(char_set, length)
             prompt = get_random_phrasing(op, pattern)
+            if char_set != BINARY_CHARS:
+                prompt = alphabet_header(char_set) + prompt
 
         category = "Atomic" if "NOT" not in op else "Negation"
         accept_strs, reject_strs = get_oracle_strings(op, pattern, char_set)
@@ -241,43 +244,15 @@ def generate_numeric_tests(count: int) -> List[Dict[str, Any]]:
 
     for _ in range(count):
         if random.random() < 0.1:
-            prompt, alphabet, op1, pat1, op2, pat2 = generate_range_query()
+            prompt, symbol, low, high = generate_range_query()
 
-            if "length" in prompt.lower():
-                low_len = int(min(pat1, pat2))
-                high_len = int(max(pat1, pat2))
-
-                accept_strs = []
-                for length in range(low_len, min(high_len + 1, low_len + 3)):
-                    accept_strs.append(alphabet[0] * length)
-
-                reject_strs = []
-                if low_len > 0:
-                    reject_strs.append(alphabet[0] * (low_len - 1))
-                reject_strs.append(alphabet[0] * (high_len + 1))
-                
-            elif "count" in prompt.lower() or "number" in prompt.lower():
-                target_sym = extract_quoted_pattern(prompt)
-                if not target_sym:
-                    target_sym = alphabet[0]
-                
-                low_count = int(pat1)
-                high_count = int(pat2)
-
-                accept_strs = []
-                for cnt in range(low_count, high_count + 1):
-                    s = target_sym * cnt
-                    other_sym = alphabet[1] if len(alphabet) > 1 and alphabet[0] == target_sym else alphabet[0]
-                    s += other_sym * 2
-                    accept_strs.append(s)
-
-                reject_strs = []
-                other_sym = alphabet[1] if len(alphabet) > 1 else "0"
-                if low_count > 0:
-                    reject_strs.append(target_sym * (low_count - 1) + other_sym * 2)
-                reject_strs.append(target_sym * (high_count + 1) + other_sym * 2)
+            if not symbol:
+                accept_strs = ["0" * n for n in range(low, min(high + 1, low + 3))] + ["0" * high]
+                reject_strs = ["0" * (low - 1), "0" * (high + 1)]
             else:
-                accept_strs, reject_strs = get_oracle_strings("EXACT_LENGTH", str(5), alphabet)
+                other = "1" if symbol == "0" else "0"
+                accept_strs = [symbol * n + other * 2 for n in range(low, high + 1)]
+                reject_strs = [symbol * (low - 1) + other * 2, symbol * (high + 1) + other * 2]
 
             tests.append({
                 "prompt": prompt,
@@ -314,10 +289,10 @@ def generate_numeric_tests(count: int) -> List[Dict[str, Any]]:
             n = random.randint(2, 50)
 
             if random.random() < 0.2:
-                context_header, alphabet = get_context_header()
-                prompt = context_header + random.choice([f"divisible by {n}", f"multiple of {n}", f"count mod {n} is 0"])
+                context_header, alphabet = get_context_header(random.choice(["binary", "ternary", "decimal"]))
+                prompt = context_header + random.choice([f"divisible by {n}", f"multiple of {n}", f"value is divisible by {n}"])
             else:
-                prompt = random.choice([f"divisible by {n}", f"multiple of {n}", f"count mod {n} is 0"])
+                prompt = random.choice([f"divisible by {n}", f"multiple of {n}", f"value is divisible by {n}"])
                 alphabet = BINARY_CHARS
 
             accept_strs, reject_strs = get_oracle_strings("DIVISIBLE_BY", str(n), alphabet)
@@ -341,12 +316,18 @@ def generate_parity_tests(count: int) -> List[Dict[str, Any]]:
     _log = structlog.get_logger()
 
     for _ in range(count):
-        if random.random() < 0.2:
-            context_header, alphabet = get_context_header()
+        header = ""
+        if random.random() < 0.3:
+            header, alphabet = get_context_header()
             char = random.choice(alphabet)
+            other = next(c for c in alphabet if c != char)
         else:
             char = random.choice(MIXED_CHARS)
-            alphabet = [char, "1" if char == "0" else "0"]
+            if char.isdigit():
+                other = "1" if char == "0" else "0"
+            else:
+                other = "b" if char == "a" else "a"
+                header = alphabet_header([char, other])
 
         is_even = random.choice([True, False])
         parity = "even" if is_even else "odd"
@@ -359,11 +340,7 @@ def generate_parity_tests(count: int) -> List[Dict[str, Any]]:
             f"count of {char} is {parity}",
         ])
 
-        if random.random() < 0.2:
-            context_header, _ = get_context_header()
-            prompt = context_header + prompt
-
-        other = "1" if char == "0" else "0"
+        prompt = header + prompt
         alphabet = [char, other]
         accept_strs, reject_strs = get_oracle_strings(op_type, char, alphabet)
 
@@ -387,62 +364,52 @@ def generate_composite_tests(count: int) -> List[Dict[str, Any]]:
     tests = []
     _log = structlog.get_logger()
 
-    def get_random_atomic_for_composite(prefer_safe: bool = True) -> Tuple[str, str, str, List[str]]:
-        if prefer_safe:
-            op = random.choice(["STARTS_WITH", "ENDS_WITH", "CONTAINS", "EXACT_LENGTH"])
-        else:
-            op = random.choice(["STARTS_WITH", "ENDS_WITH", "CONTAINS", "EXACT_LENGTH", "DIVISIBLE_BY"])
+    def get_random_atomic_for_composite(char_set: List[str], is_number_base: bool,
+                                        prefer_safe: bool) -> Tuple[str, str, str]:
+        ops = ["STARTS_WITH", "ENDS_WITH", "CONTAINS", "EXACT_LENGTH"]
+        if is_number_base and not prefer_safe:
+            ops.append("DIVISIBLE_BY")
+        op = random.choice(ops)
 
-        if op in ["STARTS_WITH", "ENDS_WITH", "CONTAINS"]:
-            if random.random() < 0.2:
-                context_header, char_set = get_context_header()
-                pattern = get_random_pattern(char_set, random.randint(1, 3))
-                phrase = context_header + get_random_phrasing(op, pattern)
-                return phrase, op, pattern, char_set
-            else:
-                char_set = random.choice([BINARY_CHARS, LETTER_CHARS[:2]])
-                pattern = get_random_pattern(char_set, random.randint(1, 3))
-                return get_random_phrasing(op, pattern), op, pattern, char_set
-        elif op == "EXACT_LENGTH":
+        if op == "EXACT_LENGTH":
             n = random.randint(2, 6)
-            if random.random() < 0.2:
-                context_header, alphabet = get_context_header()
-                return context_header + f"length is {n}", op, str(n), alphabet
-            else:
-                return f"length is {n}", op, str(n), BINARY_CHARS
-        else:
+            return f"length is {n}", op, str(n)
+        if op == "DIVISIBLE_BY":
             n = random.randint(2, 5)
-            if random.random() < 0.2:
-                context_header, alphabet = get_context_header()
-                return context_header + f"divisible by {n}", op, str(n), alphabet
-            else:
-                return f"divisible by {n}", op, str(n), BINARY_CHARS
+            return f"divisible by {n}", op, str(n)
+        pattern = get_random_pattern(char_set, random.randint(1, 3))
+        phrase = get_random_phrasing(op, pattern)
+        # "... or with the substring x" does not say which verb "with" continues
+        while phrase.startswith("with "):
+            phrase = get_random_phrasing(op, pattern)
+        return phrase, op, pattern
 
     for _ in range(count):
         logic = random.choice(["and", "or"])
         prefer_safe = logic == "and" and random.random() < 0.7
 
-        part1_phrase, op1, pat1, alpha1 = get_random_atomic_for_composite(prefer_safe)
-        part2_phrase, op2, pat2, alpha2 = get_random_atomic_for_composite(prefer_safe)
+        if random.random() < 0.2:
+            header, char_set = get_context_header()
+        else:
+            char_set = random.choice([BINARY_CHARS, LETTER_CHARS[:2]])
+            header = "" if char_set == BINARY_CHARS else alphabet_header(char_set)
+        is_number_base = all(c.isdigit() for c in char_set)
 
-        prompt = f"{part1_phrase} {logic} {part2_phrase}"
-        is_clash = set(alpha1) != set(alpha2)
+        part1_phrase, op1, pat1 = get_random_atomic_for_composite(char_set, is_number_base, prefer_safe)
+        part2_phrase, op2, pat2 = get_random_atomic_for_composite(char_set, is_number_base, prefer_safe)
+        alpha1 = alpha2 = char_set
+
+        prompt = f"{header}{part1_phrase} {logic} {part2_phrase}"
         is_contradiction = detect_contradiction(prompt)
 
-        if is_clash:
-            must_accept = []
-            must_reject = []
-        else:
-            must_accept, must_reject = CompositeOracleSolver.solve_composite(
-                logic=logic,
-                op1=op1, pat1=pat1, alpha1=alpha1,
-                op2=op2, pat2=pat2, alpha2=alpha2,
-                is_contradiction=is_contradiction,
-            )
+        must_accept, must_reject = CompositeOracleSolver.solve_composite(
+            logic=logic,
+            op1=op1, pat1=pat1, alpha1=alpha1,
+            op2=op2, pat2=pat2, alpha2=alpha2,
+            is_contradiction=is_contradiction,
+        )
 
-        if is_clash:
-            category = "Composite_Clash"
-        elif is_contradiction:
+        if is_contradiction:
             category = "Composite_Contradiction"
         else:
             category = f"Composite_{logic.upper()}"

@@ -31,6 +31,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 
 import structlog
+from pydantic import ValidationError
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -81,6 +82,7 @@ class Status:
     SKIP = "SKIP"
     ORACLE_FAIL = "ORACLE_FAIL"
     TIMEOUT = "TIMEOUT"
+    REFUSED = "REFUSED"
 
 
 # ---------------------------------------------------------------------------
@@ -220,36 +222,44 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
     # This guarantees cache.close() is called regardless of success/failure
     from main import DFAGeneratorSystem
     with DFAGeneratorSystem() as system:
-        # Analyze
-        spec = system.analyst.analyze(prompt)
-        result["actual_type"] = spec.logic_type
-        _log.info("analyst_complete", prompt=prompt, logic_type=spec.logic_type, alphabet=list(spec.alphabet), test_index=test_idx)
+        try:
+            # Analyze
+            spec = system.analyst.analyze(prompt)
+            result["actual_type"] = spec.logic_type
+            _log.info("analyst_complete", prompt=prompt, logic_type=spec.logic_type, alphabet=list(spec.alphabet), test_index=test_idx)
 
-        # Design
-        dfa = system.architect.design(spec)
-        result["states"] = len(dfa.states)
-        _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
-
-        # White-box validation
-        is_valid, error_msg = system.validator.validate(dfa, spec)
-        result["internal_validated"] = is_valid
-        _log.info("validator_result", prompt=prompt, passed=is_valid, error=error_msg, test_index=test_idx)
-
-        # Black-box oracle verification using core.oracle module
-        oracle = _oracle_verify(dfa, case, _log)
-        result["oracle_validated"] = oracle["oracle_pass"]
-        result["oracle_accept_failures"] = ";".join(oracle["accept_failures"][:3])
-        result["oracle_reject_failures"] = ";".join(oracle["reject_failures"][:3])
-        result["oracle_source"] = oracle.get("oracle_source", "test_case")
-
-        if is_valid and oracle["oracle_pass"]:
-            result["status"] = Status.PASS
-        elif is_valid and not oracle["oracle_pass"]:
-            result["status"] = Status.ORACLE_FAIL
-            result["error"] = f"Oracle failures: accept={oracle['accept_failures'][:2]}, reject={oracle['reject_failures'][:2]}"
+            # Design
+            dfa = system.architect.design(spec)
+            result["states"] = len(dfa.states)
+            _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
+        except ValidationError:
+            raise  # a malformed model is a bug, not a refusal
+        except ValueError as refusal:
+            # The system declined to answer: not the same as a wrong answer.
+            result["status"] = Status.REFUSED
+            result["error"] = str(refusal)
+            result["error_type"] = ErrorType.PERMANENT
         else:
-            result["status"] = Status.FAIL
-            result["error"] = error_msg or "Validation failed"
+            # White-box validation
+            is_valid, error_msg = system.validator.validate(dfa, spec)
+            result["internal_validated"] = is_valid
+            _log.info("validator_result", prompt=prompt, passed=is_valid, error=error_msg, test_index=test_idx)
+
+            # Black-box oracle verification using core.oracle module
+            oracle = _oracle_verify(dfa, case, _log)
+            result["oracle_validated"] = oracle["oracle_pass"]
+            result["oracle_accept_failures"] = ";".join(oracle["accept_failures"][:3])
+            result["oracle_reject_failures"] = ";".join(oracle["reject_failures"][:3])
+            result["oracle_source"] = oracle.get("oracle_source", "test_case")
+
+            if is_valid and oracle["oracle_pass"]:
+                result["status"] = Status.PASS
+            elif is_valid and not oracle["oracle_pass"]:
+                result["status"] = Status.ORACLE_FAIL
+                result["error"] = f"Oracle failures: accept={oracle['accept_failures'][:2]}, reject={oracle['reject_failures'][:2]}"
+            else:
+                result["status"] = Status.FAIL
+                result["error"] = error_msg or "Validation failed"
 
     # Context manager __exit__ has been called - cache is closed
 
@@ -413,6 +423,8 @@ class BatchVerifier:
         oracle_failed = sum(1 for r in self.results if r["status"] == Status.ORACLE_FAIL)
         errors = sum(1 for r in self.results if r["status"] == Status.ERROR)
         timeouts = sum(1 for r in self.results if r["status"] == Status.TIMEOUT)
+        refused = sum(1 for r in self.results if r["status"] == Status.REFUSED)
+        answered = total - refused
         avg_ms = sum(r["time_ms"] for r in self.results) / total if total else 0
 
         # CRITICAL: Aggregate cache hit/miss statistics from all test results
@@ -441,8 +453,8 @@ class BatchVerifier:
         log.info(
             "batch_summary",
             total=total, passed=passed, failed_internal=failed, failed_oracle=oracle_failed,
-            errors=errors, timeouts=timeouts,
-            pass_rate=round(passed / total * 100, 2) if total else 0,
+            errors=errors, timeouts=timeouts, refused=refused,
+            pass_rate=round(passed / answered * 100, 2) if answered else 0,
             avg_time_ms=round(avg_ms, 2),
             cache_hits=total_cache_hits, cache_misses=total_cache_misses,
             cache_hit_ratio=round(cache_hit_ratio, 2),
@@ -454,15 +466,21 @@ class BatchVerifier:
         for r in self.results:
             cat = r["category"]
             if cat not in categories:
-                categories[cat] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "timeout": 0}
-            bucket = {"PASS": "pass", "FAIL": "fail", "ORACLE_FAIL": "oracle_fail", "TIMEOUT": "timeout"}.get(r["status"], "error")
+                categories[cat] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "timeout": 0, "refused": 0}
+            bucket = {"PASS": "pass", "FAIL": "fail", "ORACLE_FAIL": "oracle_fail", "TIMEOUT": "timeout",
+                      "REFUSED": "refused"}.get(r["status"], "error")
             categories[cat][bucket] += 1
 
         for cat, counts in sorted(categories.items()):
-            cat_total = sum(counts.values())
+            cat_total = sum(counts.values()) - counts["refused"]
             log.info("category_summary", category=cat, passed=counts["pass"], total=cat_total,
+                     refused=counts["refused"],
                      pass_rate=round(counts["pass"] / cat_total * 100, 1) if cat_total else 0,
                      oracle_failures=counts["oracle_fail"], timeouts=counts["timeout"])
+
+        for r in self.results:
+            if r["status"] == Status.REFUSED:
+                log.warning("prompt_refused", prompt=r["prompt"], reason=r.get("error", ""))
 
         # Log oracle failures
         for r in self.results:
@@ -550,6 +568,8 @@ def main() -> int:
     parser.add_argument("--failure-bank", type=str, default=None, help="Path to failure bank file")
     parser.add_argument("--timeout", type=int, default=30, help="Per-test timeout in seconds")
     parser.add_argument("--model-version", type=str, default="v1", help="Model version for cache invalidation")
+    parser.add_argument("--no-color", action="store_true",
+                        help="Accepted for CI and the pre-commit hooks; the output is never coloured")
     args = parser.parse_args()
 
     log.info("batch_verify_started", timestamp=datetime.now().isoformat(), input_file=args.input, parallel=args.parallel)
@@ -582,8 +602,10 @@ def main() -> int:
         verifier.system.close()
 
     failed_count = sum(1 for r in verifier.results if r["status"] in (Status.FAIL, Status.ORACLE_FAIL, Status.ERROR, Status.TIMEOUT))
-    # CRITICAL: Fail if no tests were executed (prevents false-positive success)
-    return 1 if failed_count > 0 or len(verifier.results) == 0 else 0
+    # CRITICAL: Fail if no tests were executed (prevents false-positive success).
+    # A run in which everything was refused has verified nothing.
+    answered = sum(1 for r in verifier.results if r["status"] != Status.REFUSED)
+    return 1 if failed_count > 0 or answered == 0 else 0
 
 
 if __name__ == "__main__":

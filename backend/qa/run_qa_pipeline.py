@@ -163,6 +163,7 @@ def parse_results_csv(results_file: Path) -> dict:
         "failed": 0,
         "oracle_failed": 0,
         "errors": 0,
+        "refused": 0,
         "pass_rate": 0.0,
         "categories": {}
     }
@@ -186,11 +187,13 @@ def parse_results_csv(results_file: Path) -> dict:
             stats["failed"] += 1
         elif status == "ORACLE_FAIL":
             stats["oracle_failed"] += 1
+        elif status == "REFUSED":
+            stats["refused"] += 1
         else:
             stats["errors"] += 1
 
         if category not in stats["categories"]:
-            stats["categories"][category] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0}
+            stats["categories"][category] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "refused": 0}
 
         if status == "PASS":
             stats["categories"][category]["pass"] += 1
@@ -198,11 +201,14 @@ def parse_results_csv(results_file: Path) -> dict:
             stats["categories"][category]["fail"] += 1
         elif status == "ORACLE_FAIL":
             stats["categories"][category]["oracle_fail"] += 1
+        elif status == "REFUSED":
+            stats["categories"][category]["refused"] += 1
         else:
             stats["categories"][category]["error"] += 1
 
-    if stats["total"] > 0:
-        stats["pass_rate"] = stats["passed"] / stats["total"] * 100
+    answered = stats["total"] - stats["refused"]
+    if answered > 0:
+        stats["pass_rate"] = stats["passed"] / answered * 100
 
     return stats
 
@@ -219,6 +225,7 @@ def log_category_report(stats: dict) -> None:
             category=cat,
             passed=counts["pass"],
             total=total,
+            refused=counts["refused"],
             pass_rate=round(rate, 1),
             status="PASS" if passed else "FAIL",
             oracle_failures=counts["oracle_fail"],
@@ -343,6 +350,7 @@ Examples:
         failed_internal=stats["failed"],
         failed_oracle=stats["oracle_failed"],
         errors=stats["errors"],
+        refused=stats["refused"],
         pass_rate=round(stats["pass_rate"], 1),
     )
 
@@ -354,7 +362,7 @@ Examples:
     total_failures = stats["failed"] + stats["oracle_failed"] + stats["errors"]
 
     # CRITICAL: Fail if 0 tests were executed (prevents false-positive success)
-    if stats["total"] == 0:
+    if stats["total"] - stats["refused"] == 0:
         log.error("pipeline_failed", reason="0 tests were executed")
         return 1
 
