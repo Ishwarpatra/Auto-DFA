@@ -1,15 +1,14 @@
 """POST /reverse-engineer: from a picture of a state diagram to a DFA and a description."""
 import base64
 import logging
-import traceback
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from core import DescriberAgent, GrammarBuilder, VisionAgent
+from core.vision import ReaderUnavailable
 from web import work
-from web.errors import IS_DEV
 from web.limits import MAX_IMAGE_SIZE_BYTES
 from web.security import limiter, verify_api_key
 from web.work import json_response
@@ -108,17 +107,22 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
 
     except HTTPException:
         raise
-    except ValueError as ve:
-        logger.warning(f"[API] Reverse engineering validation failed: {ve}")
+    # Fixed messages only: error text can carry a provider's account details.
+    except ReaderUnavailable as error:
+        logger.warning(f"[API] No diagram reader: {error}")
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "Reading pictures is not available at the moment.", "error_type": "ServiceUnavailable"}
+        )
+    except ValueError as error:
+        logger.warning(f"[API] Reverse engineering validation failed: {error}")
         raise HTTPException(
             status_code=422,
-            detail={"error": str(ve), "error_type": "DFAValidationError"}
+            detail={"error": "The diagram could not be read.", "error_type": "DFAValidationError"}
         )
-    except Exception as e:
-        logger.error(f"[API] Reverse engineering failed: {e}")
-        logger.error(traceback.format_exc())
-        client_msg = str(e) if IS_DEV else "Failed to reverse engineer DFA diagram."
+    except Exception:
+        logger.exception("[API] Reverse engineering failed")
         raise HTTPException(
             status_code=500,
-            detail={"error": client_msg, "error_type": "RuntimeError"}
+            detail={"error": "Failed to reverse engineer DFA diagram.", "error_type": "RuntimeError"}
         )

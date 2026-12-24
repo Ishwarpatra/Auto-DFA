@@ -3,7 +3,7 @@ import os
 from unittest.mock import patch, MagicMock
 import pytest
 from core.architect import ArchitectAgent
-from core.vision import VisionAgent, DescriberAgent
+from core.vision import VisionAgent, DescriberAgent, ReaderUnavailable
 from core.models import DFA, LogicSpec
 from core.product import ProductConstructionEngine
 
@@ -164,7 +164,7 @@ class TestVisionAgentCoverage:
 
     def test_process_image_no_providers(self):
         agent = VisionAgent(providers=[])
-        with pytest.raises(ValueError, match="No vision providers configured"):
+        with pytest.raises(ReaderUnavailable, match="No vision providers configured"):
             agent.process_image("base64data")
 
     def test_process_image_success(self):
@@ -196,7 +196,7 @@ class TestVisionAgentCoverage:
         })
 
         agent = VisionAgent(providers=[mock_provider])
-        with pytest.raises(ValueError, match="Vision processing failed across all providers"):
+        with pytest.raises(ValueError, match="The diagram could not be read"):
             agent.process_image("fake_b64")
 
 

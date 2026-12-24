@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from core.models import DFA
 from core.validator import DeterministicValidator
 from core.grammar import GrammarBuilder
-from core.vision import VisionAgent, DescriberAgent
+from core.vision import VisionAgent, DescriberAgent, ReaderUnavailable
 from core.providers import VisionProvider
 from api import app
 
@@ -109,14 +109,15 @@ class TestReverseEngineeringComponents(unittest.TestCase):
         mock_prov = MockProvider(return_data=bad_data)
         agent = VisionAgent(providers=[mock_prov])
 
-        with self.assertRaises(ValueError) as ctx:
+        # The reason is logged, not put in the exception (B12).
+        with self.assertLogs("core.vision", "WARNING") as logs, self.assertRaises(ValueError):
             agent.process_image("fake_b64")
-        self.assertIn("structural validation failed", str(ctx.exception))
+        self.assertIn("structural validation failed", "".join(logs.output))
 
     def test_vision_agent_all_providers_fail(self):
         mock_prov = MockProvider(should_fail=True)
         agent = VisionAgent(providers=[mock_prov])
-        with self.assertRaises(ValueError) as ctx:
+        with self.assertRaises(ReaderUnavailable) as ctx:
             agent.process_image("fake_b64")
         self.assertIn("Vision processing failed", str(ctx.exception))
 

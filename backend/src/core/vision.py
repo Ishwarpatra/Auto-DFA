@@ -10,6 +10,17 @@ from .validator import DeterministicValidator
 logger = logging.getLogger(__name__)
 
 
+class ReaderUnavailable(RuntimeError):
+    """No vision service is configured, or none of them answered."""
+
+
+def _log_text(provider: Any, error: Exception) -> str:
+    """A provider's error for the log, without its key."""
+    key = getattr(provider, "api_key", None)
+    text = f"{type(error).__name__}: {error}"
+    return text.replace(key, "***") if isinstance(key, str) and key else text
+
+
 class VisionAgent:
     """
     Vision-Language Agent that reads a DFA diagram image (base64)
@@ -63,7 +74,7 @@ class VisionAgent:
         if not base64_image:
             raise ValueError("Empty image data provided.")
 
-        last_error = None
+        answered = False
         for provider in self.providers:
             models = [self.model_override] if self.model_override else provider.get_models()
             for model_name in models:
@@ -81,14 +92,18 @@ class VisionAgent:
                         raise ValueError(f"DFA structural validation failed: {msg}")
                     return dfa
                 except Exception as e:
-                    last_error = e
+                    # A ValueError is a reply that could not be used; anything else is the service.
+                    answered = answered or isinstance(e, ValueError)
                     logger.warning(
-                        f"[VisionAgent] provider={provider.__class__.__name__} model={model_name} failed: {e}"
+                        f"[VisionAgent] provider={provider.__class__.__name__} model={model_name} "
+                        f"failed: {_log_text(provider, e)}"
                     )
 
-        if last_error:
-            raise ValueError(f"Vision processing failed across all providers: {last_error}")
-        raise ValueError(
+        if answered:
+            raise ValueError("The diagram could not be read.")
+        if self.providers:
+            raise ReaderUnavailable("Vision processing failed across all providers.")
+        raise ReaderUnavailable(
             "No vision providers configured or available (set GEMINI_API_KEY or OPENROUTER_API_KEY)."
         )
 
