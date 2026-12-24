@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 from fastapi.testclient import TestClient
 
 from core.models import DFA
+from core.diagram_reading import DiagramRefused
 from core.validator import DeterministicValidator
 from core.grammar import GrammarBuilder
 from core.vision import VisionAgent, DescriberAgent, ReaderUnavailable
@@ -23,22 +24,25 @@ from api import app
 class MockProvider(VisionProvider):
     """Mock vision provider for deterministic unit testing."""
     def __init__(self, return_data=None, should_fail=False):
+        # The model lists arrows; the code builds the DFA.
         self.return_data = return_data or {
+            "is_state_diagram": True,
             "states": ["q0", "q1"],
-            "alphabet": ["0", "1"],
-            "transitions": {
-                "q0": {"0": "q0", "1": "q1"},
-                "q1": {"0": "q0", "1": "q1"}
-            },
-            "start_state": "q0",
-            "accept_states": ["q1"]
+            "start_states": ["q0"],
+            "accept_states": ["q1"],
+            "arrows": [
+                {"from": "q0", "to": "q0", "symbols": ["0"]},
+                {"from": "q0", "to": "q1", "symbols": ["1"]},
+                {"from": "q1", "to": "q0", "symbols": ["0"]},
+                {"from": "q1", "to": "q1", "symbols": ["1"]},
+            ],
         }
         self.should_fail = should_fail
 
     def get_models(self):
         return ["mock-vision-model"]
 
-    def call(self, model, system_prompt, user_text, image_b64):
+    def call(self, model, system_prompt, user_text, image_b64, **options):
         if self.should_fail:
             raise RuntimeError("Mock provider simulated API failure")
         return self.return_data
@@ -100,19 +104,18 @@ class TestReverseEngineeringComponents(unittest.TestCase):
     def test_vision_agent_invalid_graph_rejection(self):
         # Provider returns malformed graph (transition to unknown state)
         bad_data = {
+            "is_state_diagram": True,
             "states": ["q0"],
-            "alphabet": ["0"],
-            "transitions": {"q0": {"0": "ghost_state"}},
-            "start_state": "q0",
-            "accept_states": []
+            "start_states": ["q0"],
+            "accept_states": [],
+            "arrows": [{"from": "q0", "to": "ghost_state", "symbols": ["0"]}],
         }
         mock_prov = MockProvider(return_data=bad_data)
         agent = VisionAgent(providers=[mock_prov])
 
-        # The reason is logged, not put in the exception (B12).
-        with self.assertLogs("core.vision", "WARNING") as logs, self.assertRaises(ValueError):
+        with self.assertRaises(DiagramRefused) as ctx:
             agent.process_image("fake_b64")
-        self.assertIn("structural validation failed", "".join(logs.output))
+        self.assertEqual(ctx.exception.problems[0]["code"], "unknown_state")
 
     def test_vision_agent_all_providers_fail(self):
         mock_prov = MockProvider(should_fail=True)

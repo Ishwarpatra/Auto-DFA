@@ -170,13 +170,19 @@ class TestVisionAgentCoverage:
     def test_process_image_success(self):
         mock_provider = MagicMock()
         mock_provider.get_models.return_value = ["mock-model"]
-        mock_provider.call.return_value = json.dumps({
+        # A string reply, fenced as some models send it.
+        mock_provider.call.return_value = "```json\n" + json.dumps({
+            "is_state_diagram": True,
             "states": ["q0", "q1"],
-            "alphabet": ["0", "1"],
-            "transitions": {"q0": {"0": "q0", "1": "q1"}, "q1": {"0": "q0", "1": "q1"}},
-            "start_state": "q0",
-            "accept_states": ["q1"]
-        })
+            "start_states": ["q0"],
+            "accept_states": ["q1"],
+            "arrows": [
+                {"from": "q0", "to": "q0", "symbols": ["0"]},
+                {"from": "q0", "to": "q1", "symbols": ["1"]},
+                {"from": "q1", "to": "q0", "symbols": ["0"]},
+                {"from": "q1", "to": "q1", "symbols": ["1"]},
+            ],
+        }) + "\n```"
 
         agent = VisionAgent(providers=[mock_provider])
         dfa = agent.process_image("fake_b64")
@@ -188,15 +194,15 @@ class TestVisionAgentCoverage:
         mock_provider.get_models.return_value = ["mock-model"]
         # Accept state not in states
         mock_provider.call.return_value = json.dumps({
+            "is_state_diagram": True,
             "states": ["q0"],
-            "alphabet": ["0", "1"],
-            "transitions": {"q0": {"0": "q0", "1": "q0"}},
-            "start_state": "q0",
-            "accept_states": ["q_ghost"]
+            "start_states": ["q0"],
+            "accept_states": ["q_ghost"],
+            "arrows": [{"from": "q0", "to": "q0", "symbols": ["0", "1"]}],
         })
 
         agent = VisionAgent(providers=[mock_provider])
-        with pytest.raises(ValueError, match="The diagram could not be read"):
+        with pytest.raises(ValueError, match="names a state that is not in the diagram"):
             agent.process_image("fake_b64")
 
 

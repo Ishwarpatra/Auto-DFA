@@ -178,7 +178,7 @@ class TestBodySizeLimit:
             vision.return_value.process_image.side_effect = ValueError("unreadable")
             response = client.post(
                 "/reverse-engineer",
-                files={"file": ("d.png", b"x" * 500_000, "image/png")},
+                files={"file": ("d.png", b"\x89PNG\r\n\x1a\n" + b"x" * 500_000, "image/png")},
             )
         assert response.status_code == 422
 
@@ -373,7 +373,7 @@ def _request_for(path):
     if path == "/oracle/verify":
         return {"json": _oracle()}
     if path == "/reverse-engineer":
-        return {"files": {"file": ("d.png", b"png", "image/png")}}
+        return {"files": {"file": ("d.png", b"\x89PNG\r\n\x1a\n", "image/png")}}
     return {"json": {"prompt": "ends with 1"}}
 
 

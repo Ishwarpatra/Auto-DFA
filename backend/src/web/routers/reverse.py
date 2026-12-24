@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from core import DescriberAgent, GrammarBuilder, VisionAgent
+from core.diagram_reading import DiagramRefused, image_type, missing_arrows
 from core.vision import ReaderUnavailable
 from web import work
 from web.limits import MAX_IMAGE_SIZE_BYTES
@@ -21,6 +22,7 @@ router = APIRouter()
 class ReverseEngineerResponse(BaseModel):
     success: bool
     dfa: Optional[Dict[str, Any]] = None
+    problems: List[Dict[str, str]] = []
     grammar: Optional[Dict[str, List[str]]] = None
     grammar_formatted: Optional[str] = None
     description: Optional[str] = None
@@ -32,11 +34,11 @@ class ReverseEngineerResponse(BaseModel):
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 
 
-def _read_diagram(base64_img: str) -> bytes:
+def _read_diagram(base64_img: str, mime_type: str) -> bytes:
     """The three phases of /reverse-engineer. Blocking: call through vision_pool."""
     # Step 1: VisionAgent perception
     vision_agent = VisionAgent()
-    dfa_obj = vision_agent.process_image(base64_img)
+    dfa_obj = vision_agent.process_image(base64_img, mime_type)
 
     # Step 2: GrammarBuilder mathematical formalization
     grammar = GrammarBuilder.build_from_dfa(dfa_obj)
@@ -49,6 +51,7 @@ def _read_diagram(base64_img: str) -> bytes:
     return ReverseEngineerResponse(
         success=True,
         dfa=dfa_obj.model_dump(),
+        problems=missing_arrows(dfa_obj),
         grammar=grammar,
         grammar_formatted=grammar_formatted,
         description=description,
@@ -100,10 +103,18 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
                 detail={"error": "Image file exceeds maximum allowed size of 10MB.", "error_type": "PayloadTooLarge"}
             )
 
+        # The declared type is only the sender's word; the bytes decide.
+        mime_type = image_type(file_bytes)
+        if mime_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "The file is not a PNG, JPEG or WEBP picture.", "error_type": "InvalidFileType"}
+            )
+
         # Convert to base64
         base64_img = base64.b64encode(file_bytes).decode("utf-8")
 
-        return json_response(await work.vision_pool.run(_read_diagram, base64_img))
+        return json_response(await work.vision_pool.run(_read_diagram, base64_img, mime_type))
 
     except HTTPException:
         raise
@@ -113,6 +124,11 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
         raise HTTPException(
             status_code=503,
             detail={"error": "Reading pictures is not available at the moment.", "error_type": "ServiceUnavailable"}
+        )
+    except DiagramRefused as refusal:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": str(refusal), "error_type": "DFAValidationError", "problems": refusal.problems}
         )
     except ValueError as error:
         logger.warning(f"[API] Reverse engineering validation failed: {error}")

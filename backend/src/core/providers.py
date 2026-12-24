@@ -29,7 +29,10 @@ class VisionProvider(ABC):
         pass
 
     @abstractmethod
-    def call(self, model: str, system_prompt: str, user_text: str, image_b64: str) -> Dict[str, Any]:
+    def call(
+        self, model: str, system_prompt: str, user_text: str, image_b64: str,
+        mime_type: str = "image/jpeg", timeout: float = REQUEST_TIMEOUT, schema: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """Make a multimodal API call and return the parsed JSON dictionary."""
         pass
 
@@ -56,16 +59,19 @@ class GeminiProvider(VisionProvider):
             "models/gemini-2.5-pro",
         ]
 
-    def call(self, model: str, system_prompt: str, user_text: str, image_b64: str) -> Dict[str, Any]:
+    def call(
+        self, model: str, system_prompt: str, user_text: str, image_b64: str,
+        mime_type: str = "image/jpeg", timeout: float = REQUEST_TIMEOUT, schema: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         m = self.genai.GenerativeModel(
             model_name=model,
             system_instruction=system_prompt
         )
         img_data = base64.b64decode(image_b64)
         response = m.generate_content(
-            [user_text, {"mime_type": "image/jpeg", "data": img_data}],
+            [user_text, {"mime_type": mime_type, "data": img_data}],
             generation_config={"response_mime_type": "application/json"},
-            request_options={"timeout": REQUEST_TIMEOUT},
+            request_options={"timeout": timeout},
         )
         text = response.text.strip()
         # Clean potential markdown formatting
@@ -101,7 +107,10 @@ class OpenRouterProvider(VisionProvider):
             "openai/gpt-4o",
         ]
 
-    def call(self, model: str, system_prompt: str, user_text: str, image_b64: str) -> Dict[str, Any]:
+    def call(
+        self, model: str, system_prompt: str, user_text: str, image_b64: str,
+        mime_type: str = "image/jpeg", timeout: float = REQUEST_TIMEOUT, schema: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         response = self.client.chat.completions.create(
             extra_headers={
                 "HTTP-Referer": "https://autodfa.local",
@@ -114,12 +123,12 @@ class OpenRouterProvider(VisionProvider):
                     "role": "user",
                     "content": [
                         {"type": "text", "text": user_text},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{image_b64}"}},
                     ],
                 },
             ],
             response_format={"type": "json_object"},
-            timeout=REQUEST_TIMEOUT,
+            timeout=timeout,
         )
         content = response.choices[0].message.content or "{}"
         if content.startswith("```json"):
