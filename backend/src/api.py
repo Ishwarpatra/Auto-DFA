@@ -149,7 +149,8 @@ async def root():
             "/machines/regex/to-nfa": "Regular expression to NFA, step by step (POST)",
             "/machines/cfg/run": "Whether a grammar generates a word (POST)",
             "/machines/cfg/to-pda": "Grammar to pushdown automaton (POST)",
-            "/machines/pda/run": "Run a pushdown automaton on a word (POST)"
+            "/machines/pda/run": "Run a pushdown automaton on a word (POST)",
+            "/machines/tm/run": "Run a Turing machine on a word (POST)"
         }
     }
 

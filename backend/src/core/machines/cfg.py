@@ -66,7 +66,8 @@ class CFG(BaseModel):
         size = len(word)
         ends = {symbol: [0] * (size + 1) for symbol in [*self.variables, *self.terminals]}
         for position, symbol in enumerate(word):
-            ends[symbol][position] = 1 << (position + 1)
+            if symbol in self.terminals:  # a variable's name in the word derives nothing
+                ends[symbol][position] = 1 << (position + 1)
         found: Found = {}
         work = 0
 

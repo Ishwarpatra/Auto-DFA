@@ -10,7 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from core.machines import CFG, NFA, PDA, ConversionError, MachineError, cfg_to_pda, regex_to_nfa, subset_construction
+from core.machines import (
+    CFG, NFA, PDA, ConversionError, MachineError, TuringMachine,
+    cfg_to_pda, regex_to_nfa, subset_construction,
+)
 from core.machines.limits import MAX_WORD_LENGTH
 from core.machines.pda import AcceptBy
 from core.machines.regex import MAX_REGEX_LENGTH
@@ -52,6 +55,11 @@ class CFGInput(BaseModel):
 
 class PDARun(BaseModel):
     pda: PDA
+    word: str = Field(max_length=MAX_WORD_LENGTH)
+
+
+class TMRun(BaseModel):
+    tm: TuringMachine
     word: str = Field(max_length=MAX_WORD_LENGTH)
 
 
@@ -100,6 +108,10 @@ def _pda_run(body: PDARun) -> bytes:
     return json_bytes(body.pda.run(body.word))
 
 
+def _tm_run(body: TMRun) -> bytes:
+    return json_bytes(body.tm.run(body.word))
+
+
 @router.post("/nfa/run")
 @rate_limit
 async def nfa_run(request: Request, body: NFARun):
@@ -140,3 +152,10 @@ async def cfg_to_pda_endpoint(request: Request, body: CFGInput):
 async def pda_run(request: Request, body: PDARun):
     """Run a pushdown automaton on a word: accepted, rejected or undecided."""
     return await _answer(_pda_run, body)
+
+
+@router.post("/tm/run")
+@rate_limit
+async def tm_run(request: Request, body: TMRun):
+    """Run a Turing machine on a word: accepted, rejected, loops or undecided."""
+    return await _answer(_tm_run, body)

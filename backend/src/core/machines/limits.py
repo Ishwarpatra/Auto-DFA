@@ -89,3 +89,6 @@ MAX_STEPS = 10_000          # PDA configurations followed, or Turing machine ste
 MAX_STACK_HEIGHT = 250
 MAX_PARSE_WORK = 3_000_000  # about a second of grammar parsing
 MAX_TREE_NODES = 2000
+
+# Turing machines
+MAX_TAPE_SYMBOLS = 50       # the input symbols, the blank and some markers

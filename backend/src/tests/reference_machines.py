@@ -96,3 +96,44 @@ def random_grammar(seed):
     rules = {v: [[rng.choice(symbols) for _ in range(rng.randint(0, 3))] for _ in range(rng.randint(1, 3))]
              for v in variables}
     return {"variables": variables, "terminals": ["a", "b"], "start_variable": "S", "rules": rules}
+
+
+def tm_run(tm, word, limit):
+    """(outcome, steps taken, non-blank cells by position). Every whole configuration is remembered."""
+    blank = tm["blank"]
+    tape = [blank] * (limit + 1) + list(word) + [blank] * (limit + 1)
+    origin = head = limit + 1
+    state, steps, seen = tm["start_state"], 0, set()
+    while True:
+        if state in tm["accept_states"]:
+            outcome = "accepted"
+            break
+        here = (state, head, "".join(tape))
+        if here in seen:
+            outcome = "loops"
+            break
+        seen.add(here)
+        move = tm["transitions"].get(state, {}).get(tape[head])
+        if move is None:
+            outcome = "rejected"
+            break
+        if steps == limit:
+            outcome = "undecided"
+            break
+        state, tape[head], direction = move
+        head += 1 if direction == "R" else -1
+        steps += 1
+    return outcome, steps, {i - origin: symbol for i, symbol in enumerate(tape) if symbol != blank}
+
+
+def random_tm(seed):
+    rng = random.Random(seed)
+    states = ["p", "q", "r"][: rng.randint(1, 3)]
+    transitions = {}
+    for state in states:
+        for symbol in "ab_":
+            if rng.random() < 0.7:
+                move = [rng.choice(states + ["f"]), rng.choice("ab_"), rng.choice("LR")]
+                transitions.setdefault(state, {})[symbol] = move
+    return {"states": states + ["f"], "alphabet": ["a", "b"], "tape_alphabet": ["a", "b", "_"], "blank": "_",
+            "start_state": "p", "accept_states": ["f"], "transitions": transitions}

@@ -6,6 +6,7 @@ import api
 from core.machines import ConversionError
 from tests.test_cfg_pda import AN_BN
 from tests.test_nfa import ENDS_01
+from tests.test_turing import PLUS_ONE
 from web import security
 from web.routers import machines
 
@@ -131,3 +132,16 @@ def test_a_grammar_too_large_to_decide_is_a_400(client):
              "rules": {"S": [["S"] * 10] * 99 + [["a"]]}}
     reply = post(client, "cfg/run", {"cfg": heavy, "word": "a" * 200})
     assert reply.status_code == 400 and "too large" in reply.json()["detail"]["error"]
+
+
+def test_running_a_turing_machine(client):
+    body = post(client, "tm/run", {"tm": PLUS_ONE, "word": "1"}).json()
+    assert body["machine"] == "tm" and body["outcome"] == "accepted" and body["limit"] == 10_000
+    assert body["final_tape"] == {"first": -1, "cells": ["1", "0"]}
+    assert "valid" not in body
+
+
+def test_an_endless_turing_machine_is_reported_as_undecided(client):
+    endless = {**PLUS_ONE, "transitions": {"right": {"_": ["right", "_", "R"]}}}
+    body = post(client, "tm/run", {"tm": endless, "word": ""}).json()
+    assert body["outcome"] == "undecided" and len(body["path"]) == 10_000

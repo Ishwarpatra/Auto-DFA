@@ -20,7 +20,7 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 | 400 | Well formed, but cannot be used: the message says why (`detail.error`) |
 | 401, 429, 503, 504 | API key, rate limit, server busy, took too long |
 | 413 | Request body over 64 KiB |
-| 422 | The request or the machine does not match the format |
+| 422 | The request or the machine does not match the format: `detail` is a list, each with a `msg` saying why |
 | 500 | A conversion failed its own check (a server bug) |
 
 ## Limits
@@ -37,6 +37,7 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 | Parse tree | 2000 nodes, else it is left out |
 | PDA | 30 states, 70 stack symbols, 200 transitions, 10 symbols pushed at once |
 | PDA search | 10,000 configurations and a stack of 250, else `undecided` |
+| Turing machine | 30 states, 50 tape symbols, 10,000 steps, else `undecided` |
 
 ## NFA and epsilon-NFA
 
@@ -182,3 +183,46 @@ The textbook top-down PDA with states `q0`, `q1`, `q2`. `pda` can be sent to `pd
 top-down PDA can grow its stack for ever without reading: it can accept words but not always reject them.
 The same happens in `pda/run`, for left-recursive grammars too.
 To ask whether a grammar generates a word, use `cfg/run`.
+
+## Turing machines
+
+```json
+{"machine": "tm", "states": ["q0", "yes"], "alphabet": ["a"], "tape_alphabet": ["a", "X", "_"], "blank": "_",
+ "start_state": "q0", "accept_states": ["yes"],
+ "transitions": {"q0": {"a": ["q0", "X", "R"], "_": ["yes", "_", "L"]}}}
+```
+
+- `transitions` is `state -> symbol read -> [next state, symbol to write, "L" or "R"]`. Deterministic.
+- The tape is endless both ways. The head starts on the first symbol of the word, and must move on every step.
+- The machine stops as soon as it enters an accept state (so an accept state has no transitions), and
+  **rejects** when no transition applies. A reject state is just a state without transitions.
+- `alphabet` is the input alphabet; it is part of `tape_alphabet`, and `blank` is not part of it.
+- Label an arrow `a → X, R`.
+
+### `tm/run`
+
+Request: `{"tm": <TM>, "word": "a"}`.
+
+```json
+{"machine": "tm", "word": "a", "outcome": "accepted", "limit": 10000, "tape": ["a"],
+ "path": [{"state": "q0", "head": 1, "wrote": "X", "move": "R"},
+          {"state": "yes", "head": 0, "wrote": "_", "move": "L"}],
+ "final_tape": {"first": 0, "cells": ["X"]}}
+```
+
+| `outcome` | Meaning |
+|---|---|
+| `accepted` | It entered an accept state |
+| `rejected` | It stopped: no transition applied |
+| `loops` | A whole configuration (state, head, tape) came back, so it never halts |
+| `undecided` | Still running after `limit` steps. **Never show this as rejected** |
+
+To animate:
+
+1. `tape` is the word, in cells 0, 1, ... Every other cell is blank. The head starts at cell 0.
+2. For each step of `path`: write `wrote` in the cell under the head, then put the head on `head`
+   (which may be negative) and change to `state`.
+
+`final_tape` is the tape at the end, from the first non-blank cell (`first`) to the last; `cells` is empty
+for a blank tape. With `loops`, `repeats_step` is the earlier step whose configuration came back
+(0 is the start), so the circle runs from there to the end of `path`.

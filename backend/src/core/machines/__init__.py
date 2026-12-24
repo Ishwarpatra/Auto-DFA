@@ -7,8 +7,9 @@ from .nfa import NFA
 from .pda import PDA, cfg_to_pda
 from .regex import regex_to_nfa
 from .subset import subset_construction
+from .turing import TuringMachine
 
 __all__ = [
-    "CFG", "DFA", "NFA", "PDA", "ConversionError", "Machine", "MachineError", "cfg_to_pda",
-    "find_run", "regex_to_nfa", "simulate", "subset_construction",
+    "CFG", "DFA", "NFA", "PDA", "ConversionError", "Machine", "MachineError", "TuringMachine",
+    "cfg_to_pda", "find_run", "regex_to_nfa", "simulate", "subset_construction",
 ]

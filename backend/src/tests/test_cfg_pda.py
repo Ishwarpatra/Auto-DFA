@@ -73,6 +73,11 @@ def test_random_grammars_agree_with_a_brute_force_list(first):
                 check_tree(grammar, result["tree"], word)
 
 
+def test_a_variable_in_the_word_is_not_mistaken_for_a_terminal():
+    cfg = CFG(**AN_BN)
+    assert cfg.accepts("S") is False and cfg.accepts("aSb") is False and cfg.accepts("x") is False
+
+
 def test_long_words_are_decided():
     assert CFG(**AN_BN).run("a" * 100 + "b" * 100)["outcome"] == "accepted"
     assert CFG(**AN_BN).run("a" * 101 + "b" * 99)["outcome"] == "rejected"

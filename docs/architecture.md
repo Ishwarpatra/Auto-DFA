@@ -90,6 +90,7 @@ To prevent state-space explosion, the system evaluates product upper bounds agai
 - `POST /export/dot`: Exports Graphviz DOT representation.
 - `POST /oracle/verify`: Says which given strings satisfy a condition, and gives example strings.
 - `GET /health`: Health status and subsystem readiness.
+- `POST /machines/...`: NFA, regular expression, grammar, pushdown automaton and Turing machine (section 6).
 
 ---
 
@@ -109,7 +110,23 @@ The frontend is `pages/` (screens), `components/` (parts of a screen) and `api/`
 
 ## 6. Machine Types
 
-Only the DFA exists. This section is the design for adding NFA, pushdown automata (PDA) and Turing machines (TM) beside it. None of those three is implemented.
+Besides the DFA there are NFAs (with or without epsilon), pushdown automata (PDA), Turing machines (TM),
+regular expressions and context-free grammars. The user writes the machine, expression or grammar:
+English input still produces DFAs only. The JSON formats are in [machine_formats.md](machine_formats.md).
+
+| Address under `/machines` | Code in `core/machines/` | Answer |
+|---|---|---|
+| `nfa/run` | `nfa.py` | accepted or rejected, an accepting run, the active states |
+| `nfa/to-dfa` | `subset.py` | a DFA, with every step of the subset construction |
+| `regex/to-nfa` | `regex.py` | an NFA by Thompson's construction, with every step |
+| `cfg/run` | `cfg.py` | accepted or rejected (always decided), a parse tree |
+| `cfg/to-pda` | `pda.py` | the top-down PDA of the grammar |
+| `pda/run` | `pda.py` | accepted, rejected or undecided, an accepting run |
+| `tm/run` | `turing.py` | accepted, rejected, loops or undecided, every step |
+
+No answer says `valid`: nothing here compares a machine with an English sentence. Each conversion
+(`nfa/to-dfa`, `regex/to-nfa`, `cfg/to-pda`) runs input and output on short words and returns an error
+instead of a result if they differ (`check_same` in `limits.py`). That is a test on short words, not a proof.
 
 ### 6.1 The common interface
 
@@ -122,13 +139,15 @@ class Machine(Protocol[Config]):
     def is_accepting(self, config: Config, word: str) -> bool: ...
 ```
 
-`simulate(machine, word, max_configurations)` follows every run, breadth first, and returns:
+`find_run(machine, word, max_configurations)` follows every run, breadth first, and returns:
 
-- `True`: some run accepts.
-- `False`: every run has been followed and none accepts.
-- `None`: the limit was reached first. The answer is **unknown**.
+- `(True, run)`: some run accepts; `run` is a shortest one.
+- `(False, None)`: every run has been followed and none accepts.
+- `(None, None)`: the limit was reached first. The answer is **unknown**.
 
-A `None` must reach the user as "undecided after N steps", never as "rejected". A PDA can grow its stack for ever and a TM need not halt, so this case is real.
+`simulate` is the same without the run. A `None` must reach the user as "undecided after N steps", never as "rejected". A PDA can grow its stack for ever and a TM need not halt, so this case is real. A PDA run also answers `None` when it had to drop a run because its stack grew past the limit.
+
+`simulate` answers `False` for a Turing machine that goes round in circles, which does not tell the user why. `TuringMachine.run` is therefore separate: it reports `loops` when a whole configuration comes back.
 
 A configuration must be hashable, and one symbol is one character.
 
@@ -139,18 +158,18 @@ A configuration must be hashable, and one symbol is one character.
 | PDA | stack alphabet, start symbol, `accept_by`; `state -> symbol or "" -> stack top -> [(state, push)]` | (state, position, stack) | any number | word read, and accept state or empty stack as `accept_by` says | yes; may return `None` |
 | TM | tape alphabet, blank; `state -> read -> (state, write, L or R)` | (state, head, tape) | at most one; `start` writes the word on the tape | accept state | yes; may return `None` |
 
-`accept_by` is a field because courses differ on whether a PDA accepts by final state or by empty stack. The same kind of choice (whether a TM has reject states, whether the tape is bounded on the left) should be a field too, not an assumption.
+`accept_by` is a field because courses differ on whether a PDA accepts by final state or by empty stack. The Turing machine conventions are fixed: tape endless both ways, moves L and R only, stops on entering an accept state, rejects when no move applies. A course that needs another convention should get a field for it, not a silent change.
 
-### 6.2 What a new type has to provide
+### 6.2 Adding a type, or English input for one
 
-1. **Model**: `core/machines/<type>.py`, a pydantic model that implements `Machine`, checks its own integrity and has `model_dump()`. Export it from `core/machines/__init__.py`.
-2. **Construction**: how a request becomes a machine. `LogicSpec` describes regular languages only, so an NFA can reuse it, while a PDA or TM needs its own specification type (for example for a^n b^n or palindromes) and its own builders and parser rules.
-3. **Checking**: what `valid` means. This is the part that must not be weakened.
+1. **Model**: `core/machines/<type>.py`, a pydantic model that implements `Machine`, refuses unknown fields and checks its own integrity. Export it from `core/machines/__init__.py`, and put its size limits in `limits.py`.
+2. **Construction**: `LogicSpec` describes regular languages only, so an NFA could reuse it, while a PDA or TM from English would need its own specification type (for example for a^n b^n or palindromes) with its own builders and parser rules.
+3. **Checking** (not built): what `valid` would mean. This is the part that must not be weakened.
    - DFA: exact, as today.
    - NFA: convert to a DFA (subset construction) and use the same exact check.
    - PDA and TM: equivalence cannot be decided. Compare with a reference predicate on every word up to a length n, and report it as "tested up to length n", with `valid: false`. A word whose run returns `None` is a failed check.
 4. **Operations**: minimization and product construction (`core/product.py`) are for DFAs. Do not assume another type has them: PDA languages are not closed under intersection or complement.
-5. **API**: a response for another type carries a `"machine"` field naming it. A response without the field is a DFA, so existing clients keep working.
-6. **Diagram**: `frontend/src/diagramLayout.js` groups edges by their end states. Each type supplies its edge label: `a`, `a` or `ε`, `a, X / YZ`, `a → b, R`.
+5. **API**: an answer for another type carries a `"machine"` field naming it, on the result or on the machine inside it. A DFA has none, so existing clients keep working.
+6. **Diagram** (not built): `frontend/src/diagramLayout.js` groups edges by their end states. Each type supplies its edge label: `a`, `a` or `ε`, `a, X / YZ`, `a → b, R`.
 
-Parts that are written for DFAs and will need a decision when the second type arrives: `ArchitectAgent`, `DeterministicValidator`, `GrammarBuilder`, the image pipeline and `Diagram.jsx`.
+Parts that are still written for DFAs only: `ArchitectAgent`, `DeterministicValidator`, `GrammarBuilder`, the image pipeline and `Diagram.jsx`.
