@@ -292,7 +292,7 @@
   font-size: 1.5rem;
 }
 
-/* Why a result is not drawn. Narrow enough to stay clear of the properties panel. */
+/* Why a result is not drawn. */
 .canvas-notice {
   max-width: min(440px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -503,6 +503,29 @@
 
 .dfa-info-invalid {
   color: #dc2626;
+}
+
+/* A message cannot move out of the way as a diagram does, so the panel sits beside
+   the frame instead of on it. Narrow screens already put the panel below. */
+@media not all and (max-width: 768px) {
+  .canvas-container.is-blocked {
+    flex-direction: row;
+  }
+
+  .is-blocked .canvas-frame {
+    min-width: 0;
+    margin-right: 0;
+  }
+
+  .is-blocked .dfa-info {
+    position: static;
+    flex: none;
+    align-self: flex-start;
+    margin: 24px 24px 24px 12px;
+    max-width: 45%;
+    max-height: calc(100% - 48px);
+    overflow: auto;
+  }
 }
 
 /* ===== RESPONSIVE ===== */

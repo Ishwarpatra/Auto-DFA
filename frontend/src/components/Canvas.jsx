@@ -61,7 +61,7 @@ export default function Canvas({ data, loading, error }) {
   const blocker = drawingBlocker(data);
   const acceptStates = listNames(data.dfa.accept_states);
   return (
-    <div ref={rootRef} className="canvas-container">
+    <div ref={rootRef} className={blocker ? "canvas-container is-blocked" : "canvas-container"}>
       <div className="canvas-frame">
         {!blocker && <Diagram dfa={data.dfa} panelRef={panelRef} />}
         {blocker?.reason === "invalid" && (
