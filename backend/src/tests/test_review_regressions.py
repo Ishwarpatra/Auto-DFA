@@ -171,7 +171,7 @@ REFUSED = [
     # S4: still ambiguous
     "even number of 0s or 1s", "at least 2 ones and zeros", "contains 00 and two 1s",
     "between 1 and 2 a's and 3 b's", "starts and ends with the same letter", "all strings",
-    "at most two consecutive 0s", "contains both 00 or 11",
+    "contains both 00 or 11",
 ]
 
 

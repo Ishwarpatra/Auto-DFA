@@ -111,6 +111,10 @@ def bare_shapes(joiner):
         "even": {}, "odd": {}, "is even": {}, "is odd": {}, "4": {}, "equal to 3": {},
         "at most 4": {}, "at most 1": {}, "1s": {}, "two 0s": {}, "3 0s": {},
     }
+    if joiner in ("and", "or"):
+        # "divisible by 2 and 4" says "divisible by" twice, about the same quantity
+        shapes["4"] = {"length_mod": lambda s: len(s) % 4 == 0, "count_mod": count("1", lambda n: n % 4 == 0),
+                       "value_mod": lambda s: value(s) % 4 == 0}
     for pattern in ("11", "01", "10"):
         shapes[pattern] = {k: v for k, v in carried(joiner, pattern).items() if v}
     if not negated:
@@ -155,6 +159,12 @@ def run(cases):
     return wrong, answered
 
 
+def second_of(verb, pattern):
+    if verb == "starts":
+        return lambda s: s.startswith(pattern)
+    return lambda s: s.endswith(pattern)
+
+
 def join(joiner, first, second):
     a_or = joiner.startswith("or")
     if joiner.endswith("not"):
@@ -188,6 +198,10 @@ def test_a_second_clause_with_words_left_out(name):
             found = second.get(name)
             if joiner.endswith("not") and name != "contains":
                 found = None
+                # "starts with 1 but not with 11": a longer beginning of the same kind is left out
+                longer = pattern.startswith("1") if name == "starts" else pattern.endswith("1")
+                if joiner in ("and not", "but not") and name in ("starts", "ends") and longer:
+                    found = second_of(name, pattern)
             # after any other first clause "with 11" can only mean containing it
             if found is None and name not in ("starts", "ends", "contains"):
                 found = lambda s, p=pattern: p in s

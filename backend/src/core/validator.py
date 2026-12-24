@@ -192,6 +192,53 @@ class DeterministicValidator:
             wanted = lt != "NOT_DIVISIBLE_BY"
             return 0, lambda s, c: (s * base + digit[c]) % k, lambda s: (s == 0) == wanted
 
+        if lt == "FOLLOWED_BY":
+            first, then = t.split(":")
+            if not first or not then:
+                raise ValueError("invalid order condition")
+
+            def step(state, c):
+                seen, owed, failed = state
+                failed = failed or any(then[j] != c for j in owed)
+                owed = frozenset(j + 1 for j in owed if then[j] == c and j + 1 < len(then))
+                grown = overlap(seen + c, first)
+                if grown == first:
+                    owed |= {0}
+                    grown = overlap(first[1:], first)
+                return grown, owed, failed
+            return ("", frozenset(), False), step, lambda s: not s[1] and not s[2]
+
+        if lt == "NOT_BEFORE":
+            first, second = t.split(":")
+            return ((False, False), lambda s, c: (s[0] or c == first, s[1] or (s[0] and c == second)),
+                    lambda s: not s[1])
+
+        if lt in ("VALUE_MIN", "VALUE_MAX"):
+            n, at_least = int(t), lt == "VALUE_MIN"
+            base, digit = self._radix(alphabet)
+            return 0, lambda s, c: min(n + 1, s * base + digit[c]), lambda s: s >= n if at_least else s <= n
+
+        if lt == "COUNT_DIFF_MOD":
+            first, second, k_text = t.split(":")
+            k = int(k_text)
+            if k <= 0:
+                raise ValueError("divisor must be positive")
+            return ((0, 0), lambda s, c: ((s[0] + (c == first)) % k, (s[1] + (c == second)) % k),
+                    lambda s: s[0] == s[1])
+
+        if lt == "SUM_MOD":
+            r, k = (int(x) for x in t.split(":"))
+            if not 0 <= r < k:
+                raise ValueError("invalid remainder condition")
+            base, digit = self._radix(alphabet)
+            symbols = sorted(digit)
+            # state: how often each digit was read, modulo k
+            return ((0,) * len(symbols) if len(symbols) <= 3 else 0,
+                    (lambda s, c: tuple((n + (c == d)) % k for n, d in zip(s, symbols))) if len(symbols) <= 3
+                    else (lambda s, c: (s + digit[c]) % k),
+                    (lambda s: sum(n * digit[d] for n, d in zip(s, symbols)) % k == r) if len(symbols) <= 3
+                    else (lambda s: s == r))
+
         if lt == "SAME_ENDS":
             # state: the first symbol, and whether the last one read matches it
             return (None, False), lambda s, c: (c, True) if s[0] is None else (s[0], c == s[0]), lambda s: s[1]
@@ -335,6 +382,25 @@ class DeterministicValidator:
                 result = s.count(sym) >= int(count) if lt == "MIN_COUNT" else s.count(sym) <= int(count)
             except (ValueError, TypeError, AttributeError):
                 result = False
+        elif lt == "FOLLOWED_BY":
+            first, then = t.split(":")
+            result = all(s.startswith(then, i + len(first)) for i in range(len(s)) if s.startswith(first, i))
+        elif lt == "NOT_BEFORE":
+            first, second = t.split(":")
+            result = first not in s or second not in s[s.index(first) + 1:]
+        elif lt in ("VALUE_MIN", "VALUE_MAX"):
+            base, digit = self._radix(spec.alphabet)
+            num = 0
+            for ch in s:
+                num = num * base + digit[ch]
+            result = num >= int(t) if lt == "VALUE_MIN" else num <= int(t)
+        elif lt == "COUNT_DIFF_MOD":
+            first, second, k_text = t.split(":")
+            result = (s.count(first) - s.count(second)) % int(k_text) == 0
+        elif lt == "SUM_MOD":
+            r, k = (int(x) for x in t.split(":"))
+            digit = self._radix(spec.alphabet)[1]
+            result = sum(digit[ch] for ch in s) % k == r
         elif lt == "SAME_ENDS":
             result = bool(s) and s[0] == s[-1]
         elif lt == "VALUE_MOD":

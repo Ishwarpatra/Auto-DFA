@@ -132,7 +132,7 @@ def test_prompt_gives_the_right_dfa(architect, prompt, alphabet, predicate, leng
 
 REFUSED = [
     # A04
-    "palindromes", "hello", "every 0 is followed by 1",
+    "palindromes", "hello",
     # A06: not regular
     "equal number of 0s and 1s", "more 0s than 1s", "number of a's equals number of b's",
     # A13

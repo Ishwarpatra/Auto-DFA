@@ -70,6 +70,23 @@ def _check_atom(logic_type: str, target: str) -> None:
             raise PromptError("This remainder condition is incomplete.")
         _number(parts[-2])
         _number(parts[-1], lowest=1)
+    elif logic_type in ("VALUE_MIN", "VALUE_MAX"):
+        _number(target)
+    elif logic_type in ("FOLLOWED_BY", "NOT_BEFORE"):
+        parts = target.split(":")
+        if len(parts) != 2 or not all(parts):
+            raise PromptError("This condition about order is incomplete.")
+        if logic_type == "NOT_BEFORE" and (parts[0] == parts[1] or any(len(p) != 1 for p in parts)):
+            raise PromptError("Name two different symbols.")
+    elif logic_type == "COUNT_DIFF_MOD":
+        parts = target.split(":")
+        if len(parts) != 3 or not (parts[0] and parts[1]):
+            raise PromptError("This difference of counts is incomplete.")
+        _number(parts[2], lowest=1)
+    elif logic_type == "SUM_MOD":
+        remainder, _, divisor = target.partition(":")
+        _number(remainder)
+        _number(divisor, lowest=1)
     elif logic_type == "VALUE_MOD":
         remainder, _, divisor = target.partition(":")
         _number(remainder)
