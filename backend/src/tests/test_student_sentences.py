@@ -176,6 +176,20 @@ SCOPE_OVER_BOTH_HALVES = [
     "at least two 0s or at least two 1s next to each other",
     "at least 2 zeros and 2 ones next to each other",
     "at least two 0s or two 1s in a row",
+    # the length or the pattern before "that" belongs to the subject
+    "strings having length 3 that start with 0 and end with 1, or start with 1 and end with 0",
+    "strings having length at least 4 that start with 0 and end with 1, or start with 1 and end with 0",
+    "words having length 2 that contain 00 and end with 0, or contain 11 and end with 1",
+    "strings having a length 3 whose first symbol is 0 and last symbol is 1, or start with 1 and end with 0",
+    "strings containing 00 that start with 0 and end with 1, or start with 1 and end with 0",
+    # other words between the two counts
+    "at least two 0s or no more than two 1s next to each other",
+    "at least two 0s or no less than two 1s next to each other",
+    "at least two 0s or >= two 1s next to each other",
+    "with two or more 0s or two 1s next to each other",
+    "at least two 0s or also two 1s side by side",
+    "at least two 0s and also two 1s side by side",
+    "at least two occurrences of 0 or two 1s next to each other",
     # fragments
     "every run of at least 3 0s",
     "every block of at least two 0s",
@@ -225,3 +239,17 @@ def test_a_negated_value_bound_reads_as_english():
     spec = analyst.analyze("binary numbers not greater than 5")
     language = explain(spec, architect.design(spec))["language"]
     assert "do not (are" not in language
+
+
+@pytest.mark.parametrize("sentence", [
+    "binary numbers that are not exactly 5",
+    "binary numbers divisible by 2 or divisible by 3 but not both",
+    "binary numbers greater than 5 or divisible by 3 but not both",
+])
+def test_a_negated_pair_of_conditions_is_not_reworded_as_one(sentence):
+    from core.teaching.explain import explain
+
+    spec = analyst.analyze(sentence)
+    language = explain(spec, architect.design(spec))["language"]
+    assert "do not (" in language
+    assert "are not," not in language

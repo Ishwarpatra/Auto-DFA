@@ -1408,8 +1408,11 @@ def _separate_conditions(body: str) -> str:
 
 # "at least two 0s or two 1s next to each other": do the last words belong to both counts?
 _SYMS = r"(?:zeroe?s|ones|[0-9a-z]'?s|\u00a7\d+\u00a7'?s?)"
+# Whatever stands between the two ("or also", ">=", "no more than"), it is the same question.
+_A_COUNT = (r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]) (?:or (?:more|fewer|less) )?"
+            rf"(?:(?:occurrences|copies) of (?:zero|one|[0-9a-z]|\u00a7\d+\u00a7)|{_SYMS})(?![\w])")
 _SHARED_ADJACENCY = (
-    rf"\b{_NUM} {_SYMS} (?:and|or) (?:(?:at least|at most|exactly|more than|fewer than) )?(?:{_NUM} )?{_SYMS} "
+    rf"{_A_COUNT}.*?\b(?:and|or)\b.*?(?<![\w])(?:{_NUM} )?{_SYMS} "
     r"(?P<words>next to each other|adjacent to each other|side by side|in a row|consecutively|together"
     r"|back to back)\b")
 
@@ -1436,7 +1439,13 @@ def _two_groups(body: str) -> Optional[Tuple[str, str]]:
     if re.search(_NEGATION, first, re.I) or not re.match(r"(?:starts?|begins?|ends?|contains?|has|have)\b", second, re.I):
         return None
     lead = _prefix_of(_LEAD_IN, first)
-    if lead["only_first"] or lead["only"] or not re.match(_BARE_GROUP, first[lead.end():].strip(), re.I):
+    conditions = first[lead.end():].strip()
+    opening = re.match(_BARE_GROUP, conditions, re.I)
+    if lead["only_first"] or lead["only"] or not opening:
+        return None
+    # "strings having length 3 that start with ...": what stands before "that" is the subject
+    if any(re.search(r"\b(?:that|which|whose|where)\b", part, re.I)
+           for part in (conditions[opening.end():], second)):
         return None
     if re.search(r"\b(?:except|excluding|other than|unless|but)\b", body, re.I):
         return None

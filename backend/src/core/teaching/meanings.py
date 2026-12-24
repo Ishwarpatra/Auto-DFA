@@ -561,7 +561,9 @@ def _condition(spec: LogicSpec) -> str:
     if kind == "NOT":
         inner = _condition(spec.children[0])
         # "are, read as binary numbers, at least 6" takes its "not" after the verb
-        return f"are not{inner[3:]}" if inner.startswith("are, ") else f"do not ({inner})"
+        # only for a single condition: "not (A and B)" is not "not A, and B"
+        single = inner.startswith("are, ") and not spec.children[0].children
+        return f"are not{inner[3:]}" if single else f"do not ({inner})"
     words: Dict[str, str] = {
         "STARTS_WITH": "start with", "NOT_STARTS_WITH": "do not start with",
         "ENDS_WITH": "end with", "NOT_ENDS_WITH": "do not end with",
