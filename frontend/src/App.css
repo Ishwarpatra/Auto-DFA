@@ -299,6 +299,34 @@
   overflow: auto;
 }
 
+.large-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.large-download button {
+  padding: 8px 12px;
+  background: white;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.large-download button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.large-download p {
+  width: 100%;
+}
+
 .canvas-notice-detail {
   margin-top: 8px;
   font-family: monospace;

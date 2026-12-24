@@ -13,6 +13,9 @@ const MAX_STATES = 30;
 const MAX_ARROWS = 70;
 const MAX_NAMES = 20;
 const MAX_ROWS = 2000;
+// A downloaded picture can be far larger than the screen allows, but not endless.
+const MAX_PICTURE_STATES = 120;
+const MAX_PICTURE_ARROWS = 250;
 
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 46;
@@ -44,6 +47,27 @@ export function groupEdges(transitions) {
 // Whether the transition table can show every row without slowing the page down.
 export const listable = ({ states, alphabet }) => states.length * alphabet.length <= MAX_ROWS;
 
+// Whether a picture of it can be laid out for download.
+export const picturable = ({ states, transitions }) =>
+  states.length <= MAX_PICTURE_STATES && groupEdges(transitions).length <= MAX_PICTURE_ARROWS;
+
+// The whole machine as a table file: one row for each state, one column for each symbol.
+export function tableCsv(dfa) {
+  const { start_state, accept_states, alphabet, transitions } = dfa;
+  // A spreadsheet runs a cell that starts like a formula, so those are marked as text.
+  const cell = (value) => `"${String(value).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
+  const rows = [
+    ["state", "start", "accepting", ...alphabet],
+    ...readingOrder(dfa).order.map((state) => [
+      state,
+      state === start_state ? "yes" : "no",
+      accept_states.includes(state) ? "yes" : "no",
+      ...alphabet.map((symbol) => transitions[state]?.[symbol] ?? ""),
+    ]),
+  ];
+  return rows.map((row) => `${row.map(cell).join(",")}\r\n`).join("");
+}
+
 // Why a result must not be drawn, or null if it may be. Anything the server did not
 // mark valid is not drawn: students would take a picture to be the right answer.
 export function drawingBlocker({ valid, message, dfa }) {
@@ -51,7 +75,7 @@ export function drawingBlocker({ valid, message, dfa }) {
   if (dfa.states.length > MAX_STATES || groupEdges(dfa.transitions).length > MAX_ARROWS) {
     return {
       reason: "too-large",
-      detail: `This DFA is too large to draw: it has ${dfa.states.length} states. The limit is ${MAX_STATES} states and ${MAX_ARROWS} arrows.${listable(dfa) ? " The transition table lists it in full." : ""}`,
+      detail: `This DFA is too large to draw: it has ${dfa.states.length} states. The limit on screen is ${MAX_STATES} states and ${MAX_ARROWS} arrows. A larger one takes more time to prepare, so download it instead.${listable(dfa) ? " The transition table lists it in full." : ""}`,
     };
   }
   return null;
