@@ -162,3 +162,65 @@ def test_far_from_the_end_is_refused_before_building():
     with pytest.raises(PromptError):
         architect.design(analyst.analyze("binary strings whose 8th symbol from the end is 1 "
                                          "and the number of 1s is divisible by 50"))
+
+
+# Each of these was once accepted and drawn as something it does not say.
+MUST_NOT_BE_GUESSED = [
+    # a "not" in front of two conditions
+    "binary strings that do not represent numbers divisible by 3 that end with 1",
+    "binary strings that are not numbers divisible by 3 that end with 1",
+    "not numbers divisible by 3 that end with 1",
+    "strings that do not represent binary numbers divisible by 4 that start with 1",
+    "binary strings that are not numbers divisible by 3 that do not contain 11",
+    # a remainder of the value, beside a symbol that is only mentioned
+    "binary numbers containing 0 that leave remainder 1 when divided by 3",
+    "binary numbers containing 0 that are congruent to 0 mod 3",
+    "binary numbers with 1 that leave remainder 1 when divided by 3",
+    "ternary numbers having 2 that have remainder 1 when divided by 4",
+    # no alphabet to read "letters" or "digits" from
+    "strings whose first and last letters are different",
+    "strings that start and end with a different letter",
+    "strings that start and end with different digits",
+    # where does the exception end?
+    "all binary strings except the empty string or those that end with 1",
+    "all binary strings except the empty string or end with 1",
+    "binary strings except the empty string or of even length",
+    "all binary strings except the empty string and those that end with 1",
+    "binary strings except the empty string and at most 4",
+    # a number that belongs to nothing
+    "strings that start and end with different symbols and at most 4",
+    # too many states from one condition
+    f"binary strings with at least 100 occurrences of '{'1' * 46}'",
+]
+
+
+@pytest.mark.parametrize("sentence", MUST_NOT_BE_GUESSED)
+def test_sentence_with_no_single_reading_is_refused(sentence):
+    with pytest.raises(ValueError) as error:
+        architect.design(analyst.analyze(sentence))
+    assert 0 < len(str(error.value)) < 300
+    assert "mod~" not in str(error.value)
+
+
+def test_long_pattern_may_be_counted_often_enough_to_fit():
+    pattern = "1" * 48
+    spec = analyst.analyze(f"binary strings with at most 30 occurrences of '{pattern}'")
+    assert spec.target == f"{pattern}:30"
+    assert len(architect.design(spec).states) <= 2000
+
+
+def test_length_not_equal_to_is_read():
+    dfa = architect.design(analyst.analyze("binary strings of length not equal to 3"))
+    assert [run(dfa, "0" * n) for n in range(6)] == [True, True, True, False, True, True]
+
+
+def test_exception_at_the_end_is_read():
+    dfa = architect.design(analyst.analyze("binary strings of even length except the empty string"))
+    assert [run(dfa, "0" * n) for n in range(5)] == [False, False, True, False, True]
+
+
+@pytest.mark.parametrize("sentence", ["binary strings except the empty string",
+                                      "all binary strings other than the empty word"])
+def test_every_string_but_the_empty_one(sentence):
+    dfa = architect.design(analyst.analyze(sentence))
+    assert [run(dfa, "1" * n) for n in range(3)] == [False, True, True]

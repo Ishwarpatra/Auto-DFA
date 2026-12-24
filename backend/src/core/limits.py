@@ -10,6 +10,8 @@ MAX_NUMBER = 100          # lengths, counts, divisors and moduli
 MAX_PATTERN_LENGTH = 50
 # the n-th symbol from the end needs 2^n states
 MAX_PLACE_FROM_END = 8
+# the same ceiling as for a product of conditions
+MAX_OCCURRENCE_STATES = 2000
 MAX_ALPHABET = 36
 MAX_CONDITIONS = 8
 # Combined conditions: estimated states times alphabet size. Minimizing and
@@ -55,7 +57,8 @@ def check_spec(spec) -> None:
 
 
 def _check_atom(logic_type: str, target: str) -> None:
-    if len(target) > MAX_PATTERN_LENGTH:
+    pattern = target.rpartition(":")[0] if logic_type.endswith("_OCCURRENCES") else target
+    if len(pattern) > MAX_PATTERN_LENGTH:
         raise PromptError(f"Patterns longer than {MAX_PATTERN_LENGTH} symbols are not supported.")
     if logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
         _number(target)
@@ -83,6 +86,9 @@ def _check_atom(logic_type: str, target: str) -> None:
         _number(count)
         if not pattern:
             raise PromptError("The pattern to count is missing.")
+        if len(pattern) * (int(count) + 1) + 1 > MAX_OCCURRENCE_STATES:
+            raise PromptError(f"Counting this pattern that often needs more than {MAX_OCCURRENCE_STATES} states. "
+                              "Use a shorter pattern or a smaller number.")
     elif logic_type in ("MIN_COUNT", "MAX_COUNT"):
         symbol, _, count = target.partition(":")
         _number(count)

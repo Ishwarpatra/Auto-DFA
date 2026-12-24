@@ -196,15 +196,12 @@ def _unify_phrasing(text: str) -> str:
     text = _sub(r"\bis is\b", "is", text)
     # "congruent to 1 mod 3", "leaves remainder 1 when divided by 3": both are "mod 3 is 1"
     text = _sub(r"\b(?:(?:that|which) )?(?:(?:is|are) )?(?:congruent|equivalent) to (\d+) ?\(? ?mod (\d+)\b\)?",
-                r"mod \2 is \1", text)
+                r"mod~ \2 is \1", text)
     text = _sub(r"\b(?:(?:that|which) )?(?:leaves?|leaving|gives?|giving|has|have|having|with) (?:(?:a|the) )?"
                 r"remainder (?:of )?(\d+) (?:(?:when|if|after) (?:(?:it is|they are|being) )?divided by"
-                r"|on (?:being )?divi(?:ded|sion) by|(?:after|upon) division by) (\d+)\b", r"mod \2 is \1", text)
-    # "numbers divisible by 3 that end with 1" states two conditions
-    text = _sub(r"\b(numbers (?:(?:that|which) (?:are )?)?(?:evenly )?(?:divisible by|multiples? of) \d+) "
-                r"(?=(?:that|which|with|of) )", r"\1 and ", text)
+                r"|on (?:being )?divi(?:ded|sion) by|(?:after|upon) division by) (\d+)\b", r"mod~ \2 is \1", text)
     text = _sub(r"\b(even|odd) numbers of\b", r"\1 number of", text)
-    text = _sub(r"\blength (?:other than|not equal to) (?=\d)", "length is not ", text)
+    text = _sub(r"\blength (?:other than|not (?:equal to|is)) (?=\d)", "length is not ", text)
     text = _sub(r"\b(?:with|has|have|having) (\u00a7\d+\u00a7|[0-9a-z]+) as (?:(?:a|an|the|its) )?(prefix|suffix)\b",
                 r"with \2 \1", text)
     text = _sub(r"\b(?:with|has|have|having) ([0-9a-z]|\u00a7\d+\u00a7) as (?:(?:a|an|the|its) )?"
@@ -307,6 +304,7 @@ def _prefix_of(pattern: str, text: str) -> "re.Match[str]":
 class Atom:
     kind: str                      # STARTS, ENDS, CONTAINS, ... or a BARE_* placeholder
     negated: bool = False
+    exception: bool = False        # "except the empty string"
     pattern: str = ""              # pattern or counted symbol
     low: Optional[int] = None
     high: Optional[int] = None
@@ -540,7 +538,7 @@ class _Clause:
              lambda m: Atom("LENGTH_MOD", low=int(m["p"].lower() == "odd"), high=2)),
             (rf"{_HAVE}{length}(?: is)? {_MULTIPLE} {_N}",
              lambda m: self.mod("LENGTH_MOD", m["n"], "0")),
-            (rf"{_HAVE}{length} mod (?P<k>\d+)(?: is)? (?P<r>\d+)",
+            (rf"{_HAVE}{length} mod~? (?P<k>\d+)(?: is)? (?P<r>\d+)",
              lambda m: self.mod("LENGTH_MOD", m["k"], m["r"])),
             # counting one symbol
             (rf"{_HAVE}(?:an? )?{parity} (?:number|count|amount|quantity) of {_SYM}",
@@ -552,6 +550,9 @@ class _Clause:
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_MULTIPLE} {_N}",
              lambda m: self.mod("COUNT_MOD", m["n"], "0", self.symbol(m["sym"]))),
             (rf"{_HAVE}{count_of} mod (?P<k>\d+)(?: is)? (?P<r>\d+)",
+             lambda m: self.mod("COUNT_MOD", m["k"], m["r"], self.symbol(m["sym"]))),
+            # "leaves remainder" speaks of a count only where the count is named
+            (rf"{_HAVE}(?:{number_of} |# of ){_SYM}(?: count)? mod~ (?P<k>\d+)(?: is)? (?P<r>\d+)",
              lambda m: self.mod("COUNT_MOD", m["k"], m["r"], self.symbol(m["sym"]))),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)?(?: {_CMP})? {_N}", count_atom),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_RANGE}",
@@ -573,12 +574,12 @@ class _Clause:
              at_place),
             # the remainder of the value
             (rf"(?:(?:have|has|having|with) )?(?:(?:a|the) )?(?:(?P<nbase>binary|ternary|octal|decimal|hexadecimal|hex) )?"
-             rf"(?:(?:numeric |integer )?value )?(?:is )?mod (?P<k>\d+) is (?P<r>\d+)", remainder),
-            (r"(?:except|other than) (?:for )?(?:the )?empty (?:string|word)", lambda m: Atom("LENGTH", low=1)),
+             rf"(?:(?:numeric |integer )?value )?(?:is )?mod~? (?P<k>\d+) is (?P<r>\d+)", remainder),
+            (r"(?:except|other than) (?:for )?(?:the )?empty (?:string|word)", lambda m: Atom("LENGTH", low=1, exception=True)),
             (rf"{_PAT} (?:appears?|occurs?)(?: at least once)?",
              lambda m: Atom("CONTAINS", pattern=self.text_of(m["pat"]), appears=True)),
-            (r"(?:ends?|ending) (?:with |in )?(?:the |a )?different (?:symbol|letter|character|digit|bit)s?",
-             lambda m: Atom("BARE_DIFFERENT")),
+            (r"(?:ends?|ending) (?:with |in )?(?:the |a )?different (?P<unit>symbol|letter|character|digit|bit)s?",
+             lambda m: Atom("BARE_DIFFERENT", unit=m["unit"].lower())),
             # divisibility of the value
             (rf"(?:(?:is|are) )?(?:(?:represents?|representing|encodes?|encoding) )?"
              rf"(?:(?:a|an|the) )?(?:(?P<nbase>binary|ternary|octal|decimal|hexadecimal|hex) )?"
@@ -851,13 +852,13 @@ _MULTIPLES_NOUN = rf"{_BASES}multiples of\b"
 # a first condition that names a set of numbers without "that are"
 _NUMBER_SET = rf"{_BASES}(?:(?:even|odd) (?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?numbers?|multiples of|numbers? divisible by)\b"
 _ENDS_IN_A_SYMBOL = r"(?:^| )(?:\u00a7\d+\u00a7|[0-9]+|[abc]+|[a-z]|zeroe?|one)(?:'?s)?$"
-_NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
+_NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|octal|hexadecimal|hex) (?:number|multiple)"
                 r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
 _QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
                "BARE_PLURAL", "OCCURS")
 _COUNTED = ("COUNT", "PARITY", "COUNT_MOD", "CONSECUTIVE", "OCCURS")
 # Clauses that say by themselves what they are about.
-_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "EVERYTHING",
+_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "DIFFERENT_ENDS", "EVERYTHING",
              "SYMBOL_AT", "SYMBOL_AT_END")
 _FRAGMENTS = ("BARE_START", "BARE_END", "BARE_SAME", "BARE_DIFFERENT", "BARE_BOUND", "BARE_COUNT", "BARE_PLURAL", "BARE_OBJECT")
 
@@ -950,8 +951,7 @@ def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
             if atom.kind == "BARE_START" and partner and partner.kind == "BARE_DIFFERENT":
                 if operator != "AND" or atom.negated or partner.negated:
                     raise NotUnderstood(incomplete)
-                # different first and last symbols: not the same, and not the empty string
-                out += [Atom("SAME_ENDS", negated=True, base=atom.base or partner.base), Atom("LENGTH", low=1)]
+                out.append(Atom("DIFFERENT_ENDS", unit=partner.unit, base=atom.base or partner.base))
                 continue
             first, second = ("STARTS", "ENDS") if atom.kind == "BARE_START" else ("ENDS", "STARTS")
             if not partner or partner.kind != second or partner.negated or atom.negated:
@@ -1097,7 +1097,7 @@ def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
                   "they use, for example \"binary strings divisible by 4\".")
         if any(a.kind == "EVERYTHING" for a in atoms):
             raise NotUnderstood("Name the alphabet, for example \"all strings over {a,b}\".")
-        if any(a.kind == "SAME_ENDS" and a.unit in ("letter", "digit") for a in atoms):
+        if any(a.kind in ("SAME_ENDS", "DIFFERENT_ENDS") and a.unit in ("letter", "digit") for a in atoms):
             _fail("Name the alphabet, for example \"over {a,b}\".")
 
     if declared:
@@ -1126,7 +1126,7 @@ def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
     # A base is never inferred from the symbols in a pattern: it has to be named.
     bases = [set(digits) for digits in NAMED_ALPHABETS.values()] if declared else [{"0", "1"}]
     if kinds & {"DIVISIBLE", "REMAINDER"} and set(alphabet) not in bases:
-        _fail("Divisibility needs a number base. Use binary, ternary, decimal or hexadecimal digits.")
+        _fail("Divisibility needs a number base. Use binary, ternary, octal, decimal or hexadecimal digits.")
     if "PRODUCT" in kinds and not all(c.isdigit() for c in alphabet):
         _fail("The product of the symbols is only defined for digit alphabets.")
     return alphabet
@@ -1145,11 +1145,16 @@ def _spec(atom: Atom, alphabet: List[str]) -> LogicSpec:
     kind, pattern, low, high = atom.kind, atom.pattern, atom.low, atom.high
     if kind == "EVERYTHING":
         return negate(node("MIN_LENGTH", "0"))
-    if kind == "SAME_ENDS":
+    if kind in ("SAME_ENDS", "DIFFERENT_ENDS"):
         if len(alphabet) > 2:
-            return negate(node("SAME_ENDS"))
-        pairs = [node("AND", children=[node("STARTS_WITH", c), node("ENDS_WITH", c)]) for c in alphabet]
-        return negate(pairs[0] if len(pairs) == 1 else node("OR", children=pairs))
+            same = node("SAME_ENDS")
+        else:
+            pairs = [node("AND", children=[node("STARTS_WITH", c), node("ENDS_WITH", c)]) for c in alphabet]
+            same = pairs[0] if len(pairs) == 1 else node("OR", children=pairs)
+        if kind == "SAME_ENDS":
+            return negate(same)
+        # different first and last symbols: not the same, and not the empty string
+        return negate(node("AND", children=[node("NOT", children=[same]), node("MIN_LENGTH", "1")]))
     if kind == "STARTS":
         return flipped("STARTS_WITH", "NOT_STARTS_WITH", pattern)
     if kind == "ENDS":
@@ -1269,12 +1274,26 @@ def parse_prompt(prompt: str) -> LogicSpec:
         for pattern, rewritten in _BOTH_CONDITIONS:
             body = _sub(pattern, rewritten, body)
 
+    # "binary numbers divisible by 3 that end with 1" states two conditions. Only when the
+    # numbers are the whole subject: after a "not" the split would free the second one from it.
+    body = _sub(rf"^((?:(?:all|the) )?(?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?numbers "
+                rf"(?:(?:that|which) (?:are )?)?{_MULTIPLE} \d+) (?=(?:that|which|with|of) )", r"\1 and ", body)
+    # "... of even length except the empty string": the exception is one more condition
+    body = _sub(r"(?<! and)(?<! or)(?<!strings)(?<!words)(?<!string)(?<!word) (?=(?:except|other than) (?:for )?(?:the )?empty (?:string|word)$)",
+                " and ", body)
     body = _neither(body)
     _check_not_regular(body)
     if re.search(r",", body):
         raise NotUnderstood(f"Please join conditions with \"and\" or \"or\" instead of commas. {_EXAMPLES}")
 
-    operator, atoms = _clauses(body, quoted)
+    try:
+        operator, atoms = _clauses(body, quoted)
+    except PromptError as error:
+        raise type(error)(str(error).replace("mod~", "mod")) from None
+    for i, atom in enumerate(atoms):
+        if atom.exception and (atom.negated or i != len(atoms) - 1 or (i and operator != "AND")):
+            _fail("It is not clear where the exception ends. Put \"except the empty string\" last, after "
+                  "conditions joined by \"and\".")
     alphabet = _alphabet(atoms, declared)
     children = [_spec(atom, alphabet) for atom in atoms]
     spec = children[0] if len(children) == 1 else LogicSpec(

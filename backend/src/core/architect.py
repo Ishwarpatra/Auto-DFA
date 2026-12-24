@@ -198,7 +198,7 @@ class ArchitectAgent:
             # The builder reads the i-th symbol as the digit i; refuse other readings.
             base, digit = DeterministicValidator._radix(alphabet)
             if base != len(alphabet) or any(digit[sym] != i for i, sym in enumerate(alphabet)):
-                raise ValueError("Divisibility needs a number base: binary, ternary, decimal or hexadecimal digits.")
+                raise ValueError("Divisibility needs a number base: binary, ternary, octal, decimal or hexadecimal digits.")
             return build_divisible_by_dfa(alphabet, 2 if logic_type == "EVEN_NUMBER" else int(t))
         if logic_type == "PRODUCT_EVEN":
             return build_product_even_dfa(alphabet)
