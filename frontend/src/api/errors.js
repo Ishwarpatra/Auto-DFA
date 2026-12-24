@@ -30,6 +30,15 @@ function serverReason(body) {
   return typeof body?.error === "string" ? body.error : "";
 }
 
+// fetch() rejects with a TypeError when no answer came at all. In production the API
+// shares the page's address, so there is no address worth naming.
+export function requestError(error, apiUrl) {
+  if (error.name === "TypeError" && error.message.includes("fetch")) {
+    return `Cannot connect to the API${apiUrl && ` at ${apiUrl}`}. Ensure the backend is running.`;
+  }
+  return error.message || "Error: Ensure the Python API is running.";
+}
+
 export function errorMessage(body, status, retryAfter) {
   const reason = serverReason(body);
   const message = reason || BY_STATUS[status] || `The request failed (HTTP ${status}).`;

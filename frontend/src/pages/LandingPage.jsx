@@ -52,7 +52,8 @@ export default function LandingPage() {
             <p>
               A wrong machine that looks right teaches the wrong thing. A sentence with two readings, or a
               language no finite machine can accept, gets a reason instead of a drawing. Every machine that
-              is drawn has first been checked against a separate reading of your sentence.
+              is drawn has first been checked against a second, separately written definition of what the
+              app understood. Whether it understood you is for you to check, on the "Read as" line.
             </p>
           </div>
           <ul>

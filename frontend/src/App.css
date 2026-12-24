@@ -560,13 +560,13 @@
 }
 
 .keys button:hover,
-.controls button:hover:not(:disabled),
+.controls button:hover:not([aria-disabled="true"]),
 .guess button:hover,
 .demo-keys button:hover {
   border-color: var(--accent-primary);
 }
 
-.controls button:disabled {
+.controls button[aria-disabled="true"] {
   color: var(--text-muted);
   border-color: var(--border-color);
   cursor: default;
@@ -579,7 +579,7 @@
   color: #1d1400;
 }
 
-.controls .play:disabled {
+.controls .play[aria-disabled="true"] {
   background: var(--bg-raised);
 }
 
@@ -992,4 +992,15 @@
   .transition-list summary {
     line-height: 44px;
   }
+}
+
+.reading button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 2px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { errorMessage } from "./errors.js";
+import { errorMessage, requestError } from "./errors.js";
 
 const detail = (error, error_type, hint) => ({ detail: { error, error_type, hint } });
 
@@ -40,4 +40,11 @@ test("responses with no usable body still say what happened", () => {
 
 test("a plain string detail is shown as it is", () => {
   assert.equal(errorMessage({ detail: "Not Found" }, 404), "Not Found");
+});
+
+test("when no answer comes, the address is named only if there is one of its own", () => {
+  const none = new TypeError("Failed to fetch");
+  assert.equal(requestError(none, ""), "Cannot connect to the API. Ensure the backend is running.");
+  assert.match(requestError(none, "http://localhost:8000"), /API at http:\/\/localhost:8000\./);
+  assert.equal(requestError(new Error("Too many requests."), ""), "Too many requests.");
 });

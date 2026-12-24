@@ -7,7 +7,7 @@ import useRun from "./useRun";
 import { drawingBlocker, listNames } from "../diagramLayout";
 import { demoWord, runnable } from "../run";
 
-export default function Canvas({ data, loading, error, explanation }) {
+export default function Canvas({ data, loading, error, explanation, onRetryExplanation }) {
   const rootRef = useRef(null);
 
   // On a narrow screen the canvas is below the form: bring each result into view.
@@ -60,10 +60,10 @@ export default function Canvas({ data, loading, error, explanation }) {
     );
   }
 
-  return <Result key={JSON.stringify(data.dfa)} rootRef={rootRef} data={data} explanation={explanation} />;
+  return <Result key={JSON.stringify(data.dfa)} rootRef={rootRef} data={data} explanation={explanation} onRetryExplanation={onRetryExplanation} />;
 }
 
-function Result({ rootRef, data, explanation }) {
+function Result({ rootRef, data, explanation, onRetryExplanation }) {
   const panelRef = useRef(null);
   const blocker = drawingBlocker(data);
   const acceptStates = listNames(data.dfa.accept_states);
@@ -125,7 +125,7 @@ function Result({ rootRef, data, explanation }) {
           {blocker?.reason !== "invalid" && <TransitionList dfa={data.dfa} />}
         </div>
       </div>
-      {canRun && <Simulator dfa={data.dfa} run={run} explanation={explanation} />}
+      {canRun && <Simulator dfa={data.dfa} run={run} explanation={explanation} onRetryExplanation={onRetryExplanation} />}
     </div>
   );
 }
