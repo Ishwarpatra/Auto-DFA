@@ -92,6 +92,8 @@ class DeterministicValidator:
             return 2, {"0": 0, "1": 1}
         if symbols == {"0", "1", "2"}:
             return 3, {"0": 0, "1": 1, "2": 2}
+        if symbols == set("01234567"):
+            return 8, {c: int(c) for c in symbols}
         if symbols == set("0123456789abcdef"):
             return 16, {c: int(c, 16) for c in symbols}
         if len(alphabet) == 2 and all(len(sym) == 1 for sym in alphabet):
@@ -189,6 +191,44 @@ class DeterministicValidator:
             base, digit = self._radix(alphabet)
             wanted = lt != "NOT_DIVISIBLE_BY"
             return 0, lambda s, c: (s * base + digit[c]) % k, lambda s: (s == 0) == wanted
+
+        if lt == "SAME_ENDS":
+            # state: the first symbol, and whether the last one read matches it
+            return (None, False), lambda s, c: (c, True) if s[0] is None else (s[0], c == s[0]), lambda s: s[1]
+
+        if lt == "VALUE_MOD":
+            r, k = (int(x) for x in t.split(":"))
+            if not 0 <= r < k:
+                raise ValueError("invalid remainder condition")
+            base, digit = self._radix(alphabet)
+            return 0, lambda s, c: (s * base + digit[c]) % k, lambda s: s == r
+
+        if lt == "SYMBOL_AT":
+            place, symbol = t.split(":")
+            n = int(place)
+            # state: symbols read while fewer than n, then whether the n-th matched
+            return (0, False), lambda s, c: (s[0] + 1, c == symbol) if s[0] < n else s, lambda s: s[0] == n and s[1]
+
+        if lt == "SYMBOL_AT_END":
+            place, symbol = t.split(":")
+            n = int(place)
+            # state: for each of the last n symbols, whether it was the one asked about
+            return (), lambda s, c: (s + (c == symbol,))[-n:], lambda s: len(s) == n and s[0]
+
+        if lt in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+            pattern, number = t.split(":")
+            n, at_least = int(number), lt == "MIN_OCCURRENCES"
+            if not pattern:
+                raise ValueError("invalid occurrence condition")
+
+            def step(state, c):
+                seen, count = state
+                grown = overlap(seen + c, pattern)
+                if grown == pattern:
+                    # the next occurrence may begin inside this one
+                    return overlap(pattern[1:], pattern), min(n + 1, count + 1)
+                return grown, count
+            return ("", 0), step, lambda s: s[1] >= n if at_least else s[1] <= n
 
         if lt in ("PRODUCT_EVEN", "PRODUCT_ODD"):
             even = self._even_symbols(alphabet)
@@ -295,6 +335,23 @@ class DeterministicValidator:
                 result = s.count(sym) >= int(count) if lt == "MIN_COUNT" else s.count(sym) <= int(count)
             except (ValueError, TypeError, AttributeError):
                 result = False
+        elif lt == "SAME_ENDS":
+            result = bool(s) and s[0] == s[-1]
+        elif lt == "VALUE_MOD":
+            r, k = (int(x) for x in t.split(":"))
+            base, digit = self._radix(spec.alphabet)
+            num = 0
+            for ch in s:
+                num = num * base + digit[ch]
+            result = num % k == r
+        elif lt in ("SYMBOL_AT", "SYMBOL_AT_END"):
+            place, symbol = t.split(":")
+            n = int(place)
+            result = len(s) >= n and s[n - 1 if lt == "SYMBOL_AT" else -n] == symbol
+        elif lt in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+            pattern, number = t.split(":")
+            found = sum(s.startswith(pattern, i) for i in range(len(s)))
+            result = found >= int(number) if lt == "MIN_OCCURRENCES" else found <= int(number)
         elif lt in ("PRODUCT_EVEN", "PRODUCT_ODD"):
             even = self._even_symbols(spec.alphabet)
             result = any(ch in even for ch in s) == (lt == "PRODUCT_EVEN")

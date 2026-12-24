@@ -13,7 +13,12 @@ from .dfa_builders import (
     build_min_length_dfa,
     build_no_consecutive_dfa,
     build_product_even_dfa,
+    build_occurrences_dfa,
+    build_same_ends_dfa,
     build_starts_with_dfa,
+    build_symbol_at_dfa,
+    build_symbol_at_end_dfa,
+    build_value_mod_dfa,
     build_substring_dfa,
 )
 from .limits import MAX_PRODUCT_CELLS, PromptError, check_spec
@@ -29,6 +34,8 @@ BUILDABLE_TYPES = frozenset({
     "NO_CONSECUTIVE", "EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH", "LENGTH_MOD", "COUNT_MOD",
     "EVEN_COUNT", "ODD_COUNT", "MIN_COUNT", "MAX_COUNT", "DIVISIBLE_BY", "NOT_DIVISIBLE_BY",
     "EVEN_NUMBER", "PRODUCT_EVEN", "PRODUCT_ODD",
+    "VALUE_MOD", "SYMBOL_AT", "SYMBOL_AT_END", "MIN_OCCURRENCES", "MAX_OCCURRENCES",
+    "SAME_ENDS",
 })
 
 
@@ -56,6 +63,8 @@ def _counter_of(spec: LogicSpec) -> Optional[str]:
         return "LENGTH"
     if spec.logic_type in ("MIN_COUNT", "MAX_COUNT"):
         return "COUNT " + (spec.target or "").split(":")[0]
+    if spec.logic_type in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+        return "OCCURRENCES " + (spec.target or "").split(":")[0]
     counters = {_counter_of(child) for child in spec.children}
     return counters.pop() if len(counters) == 1 else None
 
@@ -120,6 +129,17 @@ def estimate_states_for_spec(spec: LogicSpec) -> int:
             return 10
     if lt == "PRODUCT_EVEN":
         return 2
+    if lt == "SAME_ENDS":
+        return 1 + 2 * len(spec.alphabet)
+    if lt == "VALUE_MOD":
+        return max(2, int(t.split(":")[-1]))
+    if lt == "SYMBOL_AT":
+        return int(t.split(":")[0]) + 2
+    if lt == "SYMBOL_AT_END":
+        return 1 << int(t.split(":")[0])
+    if lt in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+        pattern, count = t.split(":")
+        return len(pattern) * (int(count) + 1) + 1
     if lt in ("EVEN_COUNT", "ODD_COUNT"):
         return 2
     return 10
@@ -182,6 +202,21 @@ class ArchitectAgent:
             return build_divisible_by_dfa(alphabet, 2 if logic_type == "EVEN_NUMBER" else int(t))
         if logic_type == "PRODUCT_EVEN":
             return build_product_even_dfa(alphabet)
+        if logic_type == "SAME_ENDS":
+            return build_same_ends_dfa(alphabet)
+        if logic_type == "VALUE_MOD":  # "r:k"
+            r_str, k_str = t.split(":")
+            base, digit = DeterministicValidator._radix(alphabet)
+            if base != len(alphabet) or any(digit[sym] != i for i, sym in enumerate(alphabet)):
+                raise ValueError("A remainder needs a number base: binary, ternary, octal, decimal or hexadecimal.")
+            return build_value_mod_dfa(alphabet, int(k_str), int(r_str))
+        if logic_type in ("SYMBOL_AT", "SYMBOL_AT_END"):  # "n:symbol"
+            place, symbol = t.split(":")
+            at_builder = build_symbol_at_dfa if logic_type == "SYMBOL_AT" else build_symbol_at_end_dfa
+            return at_builder(alphabet, int(place), symbol)
+        if logic_type in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):  # "pattern:n"
+            pattern, times = t.split(":")
+            return build_occurrences_dfa(alphabet, pattern, int(times), logic_type == "MIN_OCCURRENCES")
 
         # Complements
         positive = {
