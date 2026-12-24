@@ -102,6 +102,10 @@ MAX_STACK_SYMBOLS = 70      # enough for the PDA of the largest grammar
 MAX_PDA_MOVES = 200
 MAX_STEPS = 10_000          # PDA configurations followed, or Turing machine steps
 MAX_STACK_HEIGHT = 250
+# Stack cells built by one PDA search, or by a whole grammar-to-PDA check: each
+# configuration built costs its stack height. The two limits above do not bound
+# this, because many moves can lead to configurations already seen.
+MAX_SEARCH_WORK = 4_000_000
 MAX_PARSE_WORK = 3_000_000  # about a second to fill the table of spans
 MAX_TREE_WORK = 2_000_000   # and less than that again to read a parse tree from it
 MAX_TREE_NODES = 2000

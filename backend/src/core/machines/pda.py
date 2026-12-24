@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from .base import find_run
 from .cfg import CFG
 from .limits import (
-    MAX_PATH_SYMBOLS, MAX_PDA_MOVES, MAX_RULE_LENGTH, MAX_STACK_HEIGHT, MAX_STACK_SYMBOLS, MAX_STATES, MAX_STEPS,
+    MAX_PATH_SYMBOLS, MAX_PDA_MOVES, MAX_RULE_LENGTH, MAX_SEARCH_WORK, MAX_STACK_HEIGHT, MAX_STACK_SYMBOLS, MAX_STATES, MAX_STEPS,
     MachineError, check_names, check_same, check_symbols, check_word,
 )
 
@@ -19,6 +19,7 @@ AcceptBy = Literal["final_state", "empty_stack"]
 CHECK_STEPS = 1000
 CHECK_STACK_HEIGHT = 30
 CHECK_WORDS = 200
+MOVE_COST = 10  # what building a configuration costs besides its stack
 
 
 class PDA(BaseModel):
@@ -59,6 +60,8 @@ class PDA(BaseModel):
                     if top not in stack:
                         raise MachineError("A transition pops a symbol that is not in the stack alphabet.")
                     count += len(moves)
+                    # The same move twice adds no run, only work.
+                    by_top[top] = list({(target, tuple(push)): (target, push) for target, push in moves}.values())
                     for target, push in moves:
                         if target not in states:
                             raise MachineError("A transition goes to a state that does not exist.")
@@ -95,10 +98,15 @@ class PDA(BaseModel):
 
     # --- running a word ---
 
-    def search(self, word: str, max_steps: int = MAX_STEPS,
-               max_stack: int = MAX_STACK_HEIGHT) -> Tuple[Optional[bool], Optional[List[Config]]]:
-        """(True, run), (False, None), or (None, None) when a limit hid part of the search."""
-        bounded = _Bounded(self, max_stack)
+    def search(self, word: str, max_steps: int = MAX_STEPS, max_stack: int = MAX_STACK_HEIGHT,
+               budget: "Optional[_Budget]" = None,
+               pruning: "Optional[_Pruning]" = None) -> Tuple[Optional[bool], Optional[List[Config]]]:
+        """
+        (True, run), (False, None), or (None, None) when a limit hid part of the search.
+
+        Many searches of one PDA can share a `budget` of work, and its `pruning`.
+        """
+        bounded = _Bounded(self, max_stack, budget or _Budget(), pruning or _Pruning(self))
         accepted, path = find_run(bounded, word, max_steps)
         if accepted is False and bounded.cut:
             return None, None
@@ -191,21 +199,15 @@ def _kept_when_accepting(pda: PDA) -> Optional[int]:
     return 1
 
 
-class _Bounded:
-    """
-    A PDA without the runs that cannot accept, or whose stack grows too high.
-    Only the second kind is remembered in `cut`: it makes the answer unknown.
-    """
+class _Pruning:
+    """What tells that no run from a configuration can accept."""
 
-    def __init__(self, pda: PDA, max_stack: int):
-        self.pda = pda
-        self.max_stack = max_stack
-        self.cut = False
+    def __init__(self, pda: PDA):
         self.first, self.silent = _can_start(pda)
         self.fewest = _fewest_to_pop(pda)
         self.kept = _kept_when_accepting(pda)
 
-    def _cannot_accept(self, stack: Tuple[str, ...], word: str, position: int) -> bool:
+    def cannot_accept(self, stack: Tuple[str, ...], word: str, position: int) -> bool:
         if self.kept is not None:
             needed = sum(map(self.fewest.__getitem__, stack[:len(stack) - self.kept]))
             if needed > len(word) - position:
@@ -220,13 +222,43 @@ class _Bounded:
                 return True
         return True
 
+
+class _Budget:
+    """Work left, shared by every search that is given this object."""
+
+    def __init__(self):
+        self.left = MAX_SEARCH_WORK
+
+
+class _Bounded:
+    """
+    A PDA without the runs that cannot accept, or that a limit stops. Only the
+    second kind is remembered in `cut`: it makes the answer unknown.
+    """
+
+    def __init__(self, pda: PDA, max_stack: int, budget: _Budget, pruning: _Pruning):
+        self.pda = pda
+        self.max_stack = max_stack
+        self.budget = budget
+        self.pruning = pruning
+        self.cut = False
+
     def start(self, word: str) -> Config:
         return self.pda.start(word)
 
     def moves(self, config: Config, word: str) -> Iterator[Config]:
+        if self.budget.left < 0:
+            self.cut = True
+            return
         for following in self.pda.moves(config, word):
             _, position, stack = following
-            if self._cannot_accept(stack, word, position):
+            # Charged before anything is decided: a configuration that is dropped
+            # or already known has cost as much to build and look at.
+            self.budget.left -= len(stack) + MOVE_COST
+            if self.budget.left < 0:
+                self.cut = True
+                return
+            if self.pruning.cannot_accept(stack, word, position):
                 continue
             if len(stack) > self.max_stack:
                 self.cut = True
@@ -265,7 +297,24 @@ def cfg_to_pda(cfg: CFG, accept_by: AcceptBy = "final_state") -> dict:
         transitions={"q0": {EPSILON: {bottom: [("q1", [cfg.start_variable, bottom])]}}, "q1": loop},
     )
 
-    def by_pda(word: str) -> Optional[bool]:
-        return pda.search(word, CHECK_STEPS, CHECK_STACK_HEIGHT)[0]
+    # One budget for the whole check, both sides. Short words come first, so when
+    # it runs out it is the longest ones that are reported as not compared.
+    budget, pruning = _Budget(), _Pruning(pda)
 
-    return {"pda": pda, "checked": check_same(cfg.accepts, by_pda, cfg.terminals, CHECK_WORDS)}
+    def by_grammar(word: str) -> Optional[bool]:
+        if budget.left < 0:
+            return None
+        try:
+            generated, work = cfg.membership(word)
+        except MachineError:  # too much work for even this short word
+            budget.left = -1
+            return None
+        budget.left -= work
+        return generated
+
+    def by_pda(word: str) -> Optional[bool]:
+        if budget.left < 0:
+            return None
+        return pda.search(word, CHECK_STEPS, CHECK_STACK_HEIGHT, budget, pruning)[0]
+
+    return {"pda": pda, "checked": check_same(by_grammar, by_pda, cfg.terminals, CHECK_WORDS)}

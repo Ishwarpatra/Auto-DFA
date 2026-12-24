@@ -43,7 +43,8 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 | Steps of a subset construction | 50,000 state names listed, else `steps` is left out with `steps_note` |
 | PDA run shown | 50,000 stack symbols over all of `path`, else it is left out with `path_note` |
 | PDA | 30 states, 70 stack symbols, 200 transitions, 10 symbols pushed at once |
-| PDA search | 10,000 configurations and a stack of 250, else `undecided` |
+| PDA search | 10,000 configurations, a stack of 250 and 4,000,000 stack cells built, else `undecided` |
+| Grammar-to-PDA check | one budget of the same size for all its words; the rest count as `undecided` |
 | Turing machine | 30 states, 50 tape symbols, 10,000 steps, else `undecided` |
 
 ## NFA and epsilon-NFA
@@ -179,6 +180,8 @@ Request: `{"pda": <PDA>, "word": "a"}`.
 - `path`: when accepted, one run as a list of `{"state": "q0", "position": 0, "stack": ["A", "Z"]}`
   (stack top first), starting before anything is read. Otherwise `null`; an accepted run that is too long to
   show is also `null`, with `path_note`.
+- A transition listed twice is read once.
+- `undecided` can also mean the search built too many stack cells before it reached `limit` configurations.
 - The search skips runs that cannot accept (the next symbol cannot be read, or more is on a stack that has
   to be emptied than there is input left). This changes no answer; it turns some `undecided` into `rejected`.
 
@@ -193,7 +196,8 @@ Request: `{"cfg": <CFG>, "accept_by": "final_state"}` (`accept_by` is optional).
 The textbook top-down PDA with states `q0`, `q1`, `q2`. `pda` can be sent to `pda/run` as it is.
 
 `checked.undecided`, when present, is how many words the PDA search could not finish, so they were
-**not** compared and are not counted in `checked.words`. This happens for grammars such as `S -> S S | ε`,
+**not** compared and are not counted in `checked.words`. A grammar that is costly to check runs out of the
+budget, and the longest words are then not compared. This also happens for grammars such as `S -> S S | ε`,
 whose top-down PDA can grow its stack for ever without reading: `pda/run` may then answer `undecided` for a
 word the grammar does not generate. To ask whether a grammar generates a word, use `cfg/run`.
 

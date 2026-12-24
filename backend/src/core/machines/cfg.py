@@ -52,7 +52,7 @@ class CFG(BaseModel):
 
     def _table(self, word: str):
         """
-        ends[X][i] has bit j set when X derives word[i:j].
+        (ends, found, work done). ends[X][i] has bit j set when X derives word[i:j].
 
         Start positions are filled from the right, so only spans that begin at
         the same place can still be growing; those are repeated until stable.
@@ -90,7 +90,7 @@ class CFG(BaseModel):
                         work += 1
                         if work > MAX_PARSE_WORK:
                             raise MachineError("This grammar and word are too large to decide here.")
-        return ends, found
+        return ends, found, work
 
     def _tree(self, ends, found: Found, size: int) -> Optional[List[dict]]:
         """
@@ -148,13 +148,17 @@ class CFG(BaseModel):
                     waiting.append((child, symbol, left, right))
         return nodes
 
+    def membership(self, word: str) -> Tuple[bool, int]:
+        """Whether the word is generated, and how much work it took to tell."""
+        ends, _, work = self._table(word)
+        return bool(ends[self.start_variable][0] >> len(word) & 1), work
+
     def accepts(self, word: str) -> bool:
-        ends, _ = self._table(word)
-        return bool(ends[self.start_variable][0] >> len(word) & 1)
+        return self.membership(word)[0]
 
     def run(self, word: str) -> dict:
         check_word(word, self.terminals)
-        ends, found = self._table(word)
+        ends, found, _ = self._table(word)
         accepted = bool(ends[self.start_variable][0] >> len(word) & 1)
         result = {
             "machine": "cfg",

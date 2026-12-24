@@ -1,5 +1,7 @@
 """Context-free grammars and pushdown automata."""
+import itertools
 import json
+import time
 
 import pytest
 
@@ -231,10 +233,8 @@ def test_the_conversion_reports_what_it_could_not_compare():
     # S is nullable, so the stack of S -> S S can grow for ever without reading anything.
     nullable = {"variables": ["S"], "terminals": ["a", "b"], "start_variable": "S",
                 "rules": {"S": [["S", "S"], ["a"], []]}}
-    checked = cfg_to_pda(CFG(**nullable))["checked"]
     # "words" counts only what was compared: "", a, aa, ... aaaaaa, and words that begin with b.
-    assert checked["words"] + checked["undecided"] == 127
-    assert 7 <= checked["words"] < 127
+    assert cfg_to_pda(CFG(**nullable))["checked"] == {"max_length": 6, "words": 70, "undecided": 57}
 
 
 @pytest.mark.parametrize("accept_by", ["final_state", "empty_stack"])
@@ -344,3 +344,92 @@ def test_a_final_state_pda_may_accept_with_symbols_left_on_its_stack():
     pda = PDA(states=["p"], alphabet=["a"], stack_alphabet=["Z"], start_state="p", start_symbol="Z",
               accept_states=["p"], transitions={"p": {"a": {"Z": [["p", ["Z", "Z"]]]}}})
     assert pda.run("aaaa")["outcome"] == "accepted"
+
+
+# --- the work of a search: successors times stack height ---
+
+WORK_BOUND = 6_000_000  # stack cells a request may build; about a second of work
+
+
+def built(monkeypatch):
+    """Count the stack cells of every configuration a PDA search builds."""
+    total = [0]
+    real = PDA.moves
+
+    def counted(self, config, word):
+        for following in real(self, config, word):
+            total[0] += len(following[2])
+            yield following
+
+    monkeypatch.setattr(PDA, "moves", counted)
+    return total
+
+
+def one_state(on_epsilon, stack):
+    return PDA(states=["p"], alphabet=["a"], stack_alphabet=stack, start_state="p", start_symbol="Z",
+               accept_states=[], transitions={"p": {"": on_epsilon, "a": {"Z": [["p", ["Z"]]]}}})
+
+
+def repeated_moves():
+    """One move listed 196 times, each pushing ten symbols."""
+    on = {"A": [["p", ["A"] * 10]] * 196 + [["p", []]], "Z": [["p", ["A"] * 9 + ["Z"]]]}
+    return one_state(on, ["Z", "A"])
+
+
+def deep_and_wide():
+    """
+    No two moves alike: a deep stack, then many stacks of that depth, and many
+    moves that lead nowhere. All but D can vanish without reading.
+    """
+    counters = [f"C{i}" for i in range(24)]
+    nowhere = [["p", ["D", *tail]] for tail in itertools.islice(itertools.product("FG", repeat=9), 160)]
+    on = {
+        "Z": [["p", ["C0", "Z"]]],
+        "S": [["p", ["S", "S"]], ["p", ["T", "S"]], ["p", []], *nowhere],
+        "T": [["p", ["S", "T"]], ["p", ["T", "T"]], ["p", []]],
+        "F": [["p", []]], "G": [["p", []]],
+    }
+    for counter, following in zip(counters, counters[1:]):
+        on[counter] = [["p", [following] + ["F"] * 9]]
+    on[counters[-1]] = [["p", ["S"]]]
+    return one_state(on, ["Z", "S", "T", "F", "G", "D", *counters])
+
+
+@pytest.mark.parametrize("machine", [repeated_moves, deep_and_wide])
+def test_a_search_has_a_budget_of_work(monkeypatch, machine):
+    pda = machine()
+    cells = built(monkeypatch)
+    started = time.perf_counter()
+    result = pda.run("a" * 200)
+    assert result["outcome"] != "accepted"      # it has no accept state
+    assert cells[0] < WORK_BOUND
+    assert time.perf_counter() - started < 8    # about a second without coverage
+
+
+def heavy_bodies():
+    """Ninety different rules of ten symbols that can all be empty."""
+    bodies = [list(body) for body in itertools.islice(itertools.product("ES", repeat=10), 90)]
+    return {"variables": ["S", "E"], "terminals": ["a", "b"], "start_variable": "S",
+            "rules": {"S": [["E", "S", "a"], ["E", "S", "b"], []], "E": bodies + [["E", "E"], []]}}
+
+
+def long_chain():
+    """Thirty variables listed so that each pass of the table of spans adds one level."""
+    names = [f"V{i}" for i in range(30)]
+    rules = {name: [[below] * 10, [below] * 9 + ["a"], [below] * 9 + ["b"]] for name, below in zip(names, names[1:])}
+    rules[names[-1]] = [[], ["a"], ["b"]]
+    return {"variables": names, "terminals": ["a", "b"], "start_variable": "V0", "rules": rules}
+
+
+@pytest.mark.parametrize("grammar", [heavy_bodies, long_chain])
+def test_the_whole_conversion_check_has_one_budget(monkeypatch, grammar):
+    cells = built(monkeypatch)
+    started = time.perf_counter()
+    checked = cfg_to_pda(CFG(**grammar()))["checked"]
+    assert time.perf_counter() - started < 8
+    assert cells[0] < WORK_BOUND                # over all 127 words together
+    assert checked["words"] + checked["undecided"] == 127
+
+
+def test_a_transition_listed_twice_is_kept_once():
+    assert len(repeated_moves().transitions["p"][""]["A"]) == 2
