@@ -8,7 +8,7 @@ Auto-DFA is a tool for formal language theory and automata computation. It turns
 
 ## Capabilities
 
-* **English to DFA (Forward Pipeline)**: Parses supported English phrasings (e.g. "strings ending in '01'", "even number of 1s and divisible by 3") by rule and builds the state machine, which is then checked against the parsed specification.
+* **English to DFA (Forward Pipeline)**: Parses supported English phrasings (e.g. "strings ending in '01'", "even number of 1s and the binary value is divisible by 3") by rule and builds the state machine, which is then checked against the parsed specification.
 * **Image to DFA and Grammar (Reverse Pipeline, experimental)**: A model lists what is drawn in an uploaded diagram, code builds the DFA from that list, and once the user confirms it, code derives the Right-Linear Regular Grammar ($S \to aA, A \to \varepsilon$) and example strings.
 * **Separation of model and mathematics**: In the reverse pipeline the vision model only transcribes the picture. It builds no machine and writes no text that is shown.
 * **Composition and checking**: Combines conditions (AND/OR/NOT) by product construction, minimizes the combined machine by partition refinement, and marks a DFA valid only after comparing it with the parsed specification on strings of every length.

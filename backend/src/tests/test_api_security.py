@@ -463,6 +463,18 @@ class TestTimeLimit:
         assert system.analyst.analyze.call_count == 1
 
 
+def test_a_whole_class_can_wait_in_the_queue():
+    release = threading.Event()
+
+    async def scenario():
+        jobs = [asyncio.create_task(work.compute_pool.run(release.wait, 5)) for _ in range(80)]
+        await asyncio.sleep(0.1)
+        release.set()
+        return await asyncio.gather(*jobs, return_exceptions=True)
+
+    assert asyncio.run(scenario()) == [True] * 80
+
+
 class TestRejectedPrompts:
     """Contract with core/: a ValueError from analyze() or design() is the user's 400."""
 

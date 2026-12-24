@@ -63,7 +63,8 @@ class WorkPool:
             )
 
 
-compute_pool = WorkPool(workers=4, max_pending=32, timeout=10)
+# Room in the queue for a whole class (70 to 80) pressing the button together.
+compute_pool = WorkPool(workers=4, max_pending=200, timeout=10)
 # Image reading waits on an outside AI service, so it gets its own threads.
 # The time limit stays under nginx's default 60s proxy_read_timeout.
 vision_pool = WorkPool(workers=2, max_pending=6, timeout=55)
