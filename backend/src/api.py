@@ -145,7 +145,8 @@ async def root():
             "/export/dot": "Export DFA as Graphviz DOT file (POST)",
             "/oracle/verify": "Oracle truth verification (POST)",
             "/machines/nfa/run": "Run an NFA on a word (POST)",
-            "/machines/nfa/to-dfa": "Subset construction, step by step (POST)"
+            "/machines/nfa/to-dfa": "Subset construction, step by step (POST)",
+            "/machines/regex/to-nfa": "Regular expression to NFA, step by step (POST)"
         }
     }
 

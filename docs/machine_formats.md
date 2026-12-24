@@ -75,3 +75,36 @@ Request: `{"nfa": <NFA>}`.
 - `subsets`: the NFA states behind each DFA state. The start state's set is the epsilon closure of the NFA's start state.
 - `steps`, in order: from DFA state `from` on `symbol`, `move` is the set of states one arrow away,
   `closure` adds the epsilon moves, and `to` is the DFA state for that set (`new` if seen for the first time).
+
+## Regular expressions
+
+### `regex/to-nfa`
+
+Request: `{"regex": "(a+b)*abb"}`, at most 100 characters.
+
+| Write | Meaning |
+|---|---|
+| `a+b` or `a\|b` | a or b. `+` is **never** "one or more"; write `aa*` |
+| `ab` | a, then b |
+| `a*` | zero or more a |
+| `ε` or `λ` | the empty string |
+| `∅` | the empty language |
+| `( )` | grouping |
+
+Symbols are letters and digits. Spaces are ignored. Anything else is a 400.
+
+```json
+{"read_as": "a|b",
+ "nfa": {"machine": "nfa", "states": ["q0", "q1", "q2", "q3", "q4", "q5"], "...": "..."},
+ "steps": [{"part": "a", "rule": "symbol", "start": "q0", "accept": "q1", "added": [["q0", "a", "q1"]]},
+           {"part": "b", "rule": "symbol", "start": "q2", "accept": "q3", "added": [["q2", "b", "q3"]]},
+           {"part": "a|b", "rule": "union", "start": "q4", "accept": "q5",
+            "added": [["q4", "", "q0"], ["q4", "", "q2"], ["q1", "", "q5"], ["q3", "", "q5"]]}],
+ "checked": {"max_length": 6, "words": 127}}
+```
+
+- `read_as`: how the expression was understood, with `|` for "or". Show it to the student.
+- `steps`: one per part, inner parts first. `rule` is `symbol`, `epsilon`, `empty set`, `concatenation`,
+  `union` or `star`. `added` lists the new arrows as `[from, symbol, to]`; drawing them in order builds the NFA.
+- Expressions whose NFA needs more than 30 states (about 15 symbols, fewer with many `|` and `*`) are refused.
+- `nfa` can be sent to `nfa/run` and `nfa/to-dfa` as it is.

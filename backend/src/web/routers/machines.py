@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from core.machines import NFA, ConversionError, MachineError, subset_construction
+from core.machines import NFA, ConversionError, MachineError, regex_to_nfa, subset_construction
 from core.machines.limits import MAX_WORD_LENGTH
+from core.machines.regex import MAX_REGEX_LENGTH
 from web import work
 from web.errors import rejected_prompt
 from web.security import limiter, verify_api_key
@@ -32,6 +33,10 @@ class NFARun(BaseModel):
 
 class NFAInput(BaseModel):
     nfa: NFA
+
+
+class RegexInput(BaseModel):
+    regex: str = Field(max_length=MAX_REGEX_LENGTH)
 
 
 async def _answer(worker, body: BaseModel) -> Response:
@@ -61,6 +66,11 @@ def _nfa_to_dfa(body: NFAInput) -> bytes:
     return json_bytes({**result, "dfa": result["dfa"].model_dump()})
 
 
+def _regex_to_nfa(body: RegexInput) -> bytes:
+    result = regex_to_nfa(body.regex)
+    return json_bytes({**result, "nfa": result["nfa"].model_dump()})
+
+
 @router.post("/nfa/run")
 @rate_limit
 async def nfa_run(request: Request, body: NFARun):
@@ -73,3 +83,10 @@ async def nfa_run(request: Request, body: NFARun):
 async def nfa_to_dfa(request: Request, body: NFAInput):
     """Subset construction, with every step."""
     return await _answer(_nfa_to_dfa, body)
+
+
+@router.post("/regex/to-nfa")
+@rate_limit
+async def regex_to_nfa_endpoint(request: Request, body: RegexInput):
+    """Thompson's construction, with every step and how the expression was read."""
+    return await _answer(_regex_to_nfa, body)

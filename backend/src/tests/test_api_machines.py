@@ -91,3 +91,19 @@ def test_the_root_lists_the_addresses(client):
     listed = client.get("/").json()["endpoints"]
     for route in machines.router.routes:
         assert route.path in listed
+
+
+def test_converting_a_regular_expression(client):
+    body = post(client, "regex/to-nfa", {"regex": "(a+b)*a"}).json()
+    assert set(body) == {"read_as", "nfa", "steps", "checked"}
+    assert body["read_as"] == "(a|b)*a" and body["nfa"]["machine"] == "nfa"
+    # What comes out can be sent straight back in.
+    run = post(client, "nfa/run", {"nfa": body["nfa"], "word": "ba"})
+    assert run.json()["outcome"] == "accepted"
+
+
+def test_an_unreadable_expression_is_a_400(client):
+    reply = post(client, "regex/to-nfa", {"regex": "a+"})
+    assert reply.status_code == 400
+    assert "ends where" in reply.json()["detail"]["error"]
+    assert post(client, "regex/to-nfa", {"regex": "a" * 101}).status_code == 422
