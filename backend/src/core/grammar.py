@@ -95,5 +95,6 @@ class GrammarBuilder:
                 "ε" if production == "" else production
                 for production in grammar[symbol]
             )
-            lines.append(f"  {symbol} -> {rhs}")
+            # an empty right side would read as the empty string
+            lines.append(f"  {symbol} -> {rhs}" if rhs else f"  {symbol} has no productions")
         return "\n".join(lines)

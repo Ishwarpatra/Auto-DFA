@@ -125,6 +125,11 @@ class TestOracleLimits:
         assert len(response.content) < 1000
         assert response.json()["detail"][0]["loc"] == ["body", "test_strings"]
 
+    def test_a_very_long_field_name_is_not_repeated_in_full(self, client):
+        response = client.post("/machines/regex/to-nfa", json={"regex": "a", "x" * 50_000: 1})
+        assert response.status_code == 422
+        assert len(response.content) < 1000
+
     def test_many_bad_items_give_a_short_error_list(self, client):
         response = client.post("/oracle/verify", json=_oracle(test_strings=[1] * 400))
         assert response.status_code == 422

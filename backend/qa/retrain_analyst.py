@@ -283,7 +283,7 @@ Output:
         print("=" * 60)
         print("  NEXT STEPS:")
         print("=" * 60)
-        print("  1. Copy the above section into agents.py -> AnalystAgent system prompt")
+        print("  1. Fix each one in src/core/prompt_parser.py, with a case in src/tests/test_prompt_table.py")
         print("  2. Re-run: python run_qa_pipeline.py --count 100")
         print("  3. Compare ORACLE_FAIL counts before vs after")
         print("  4. Iterate until failures are minimized")

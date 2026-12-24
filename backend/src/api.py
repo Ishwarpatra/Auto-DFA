@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 from main import DFAGeneratorSystem
 from web import security
 from web.errors import is_development
-from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS
+from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS, MAX_REPORTED_TEXT
 from web.routers import export, generate, health, machines, oracle, reverse, teaching
 from web.security import limiter
 
@@ -91,7 +91,10 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # ty
 async def validation_error_handler(request: Request, exc: RequestValidationError):
     """FastAPI's default 422 echoes the rejected input back; report only what was wrong."""
     errors = [
-        {"type": e["type"], "loc": list(e["loc"]), "msg": e["msg"]}
+        {"type": e["type"],
+         # a field name is the caller's own text and can be as long as the body
+         "loc": [part[:MAX_REPORTED_TEXT] if isinstance(part, str) else part for part in e["loc"]],
+         "msg": e["msg"][:MAX_REPORTED_TEXT]}
         for e in exc.errors()[:MAX_REPORTED_ERRORS]
     ]
     return JSONResponse({"detail": errors}, status_code=422)
