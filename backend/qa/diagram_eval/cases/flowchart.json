@@ -1,0 +1,6 @@
+{
+ "kind": "refuse",
+ "set": "score",
+ "expect": "refused",
+ "why": "a flowchart, not an automaton"
+}

@@ -281,7 +281,7 @@ def test_a_failure_gives_the_right_status_and_no_internal_text(stage, error, pat
 
 @pytest.fixture
 def upload():
-    def post(content=b"image", content_type="image/png", error=None):
+    def post(content=b"\x89PNG\r\n\x1a\n", content_type="image/png", error=None):
         with client_with(MagicMock()), patch("web.routers.reverse.VisionAgent") as agent, \
                 TestClient(api.app) as c:
             agent.return_value.process_image.side_effect = error

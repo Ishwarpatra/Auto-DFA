@@ -2,7 +2,7 @@
 
 Auto-DFA implements a bidirectional neuro-symbolic framework for formal language theory and automata computation:
 1. **Forward Pipeline (Natural Language to DFA)**: Translates natural language descriptions into validated Deterministic Finite Automata.
-2. **Reverse Pipeline (Image to Language & Grammar)**: Ingests state diagram images, parses them into formal schemas, computes Right-Linear Regular Grammars mathematically, and generates natural language descriptions.
+2. **Reverse Pipeline (Image to DFA & Grammar, experimental)**: A vision model transcribes a state diagram, code builds the DFA from the transcript, the user confirms it, and code computes its Right-Linear Regular Grammar and example strings.
 
 ---
 
@@ -28,36 +28,37 @@ AnalystAgent ──► LogicSpec (AST) ──► ArchitectAgent ──► DFA Mo
 
 ---
 
-## 2. Reverse Pipeline (Diagram Image -> Grammar -> Language)
+## 2. Reverse Pipeline (Diagram Image -> DFA -> Grammar)
 
 ```
 [Diagram Image: PNG/JPEG/WEBP]
       │
       ▼ (Perception - AI)
-VisionAgent (Gemini / OpenRouter Multimodal VLM)
+VisionAgent (Ollama / Gemini / OpenRouter)
+      │  a list of states, start arrows, double circles and arrows
+      ▼ (Construction - code)
+diagram_reading.build_dfa: a DFA, or a refusal with reasons
       │
-      ▼
-DeterministicValidator (validate_structure)
+      ▼  POST /reverse-engineer: "needs_confirmation"
+The user compares the machine with the picture and corrects it
       │
-      ▼ (Formalization - Deterministic Math)
-GrammarBuilder (Right-Linear Regular Grammar Engine)
+      ▼  POST /reverse-engineer/confirm (no model)
+diagram_reading.check_machine -> GrammarBuilder, example_strings
       │
-      ▼ (Translation - AI)
-DescriberAgent (Natural Language Synthesis)
-      │
-      ▼
-POST /reverse-engineer API Response
+      ▼  "confirmed_by_user"
 ```
 
 ### Phase 1: Perception (AI)
-- `VisionAgent` takes base64 image data and queries vision providers (`GeminiProvider`, `OpenRouterProvider`) with a strict JSON schema.
-- The output is validated via `DeterministicValidator.validate_structure()` ensuring:
-  - Start state belongs to the states set.
-  - Accept states form a valid subset of states.
-  - All transition targets and keys belong to valid states and alphabet symbols.
+- `VisionAgent` (`core/vision.py`) asks a model only for what is drawn. The reply must have the shape of `diagram_reading.Reading`; anything else is "unreadable".
+- `core/providers.py` reaches all three services with the `openai` library. Model names come from the configuration only. A local Ollama model, once named, is the only one used.
+- One time limit covers every attempt. The next model is tried only when one fails or replies with the wrong shape; a well-formed reading is final, even if refused.
 
-### Phase 2: Formalization (Deterministic Math)
-- `GrammarBuilder` (`core/grammar.py`) implements the mathematical conversion from DFA to Right-Linear Grammar:
+### Phase 2: Construction (code)
+- `core/diagram_reading.py` refuses two arrows for one symbol, epsilon, no or several start arrows, more than 30 states, unknown states, and, after NFKC normalization, any name or symbol that is not printable ASCII or a symbol longer than one character. It lists missing arrows and leaves them missing.
+
+### Phase 3: Confirmation, then formalization (code)
+- Nothing read from a picture is marked `valid`, and there is no model-written description: nothing could check either.
+- `GrammarBuilder` (`core/grammar.py`) implements the conversion from DFA to Right-Linear Grammar:
   1. Map start state $q_0 \to S$, remaining states $q_i \to A, B, C, \dots$
   2. For every transition $\delta(q_i, a) = q_j$, generate production rule:
      $$V_i \to aV_j$$
@@ -65,8 +66,8 @@ POST /reverse-engineer API Response
      $$V_k \to \varepsilon$$
   4. Formats human-readable output (`format_grammar()`).
 
-### Phase 3: Translation (AI)
-- `DescriberAgent` receives the validated `DFA` and Right-Linear Grammar and generates a concise, accurate single-sentence description of the accepted language (with deterministic heuristic fallbacks when offline).
+### Accuracy
+Unknown: no model has been run. `backend/qa/diagram_eval/evaluate.py` measures it against the pictures and answer files in `cases/`.
 
 ---
 
@@ -85,7 +86,8 @@ To prevent state-space explosion, the system evaluates product upper bounds agai
 ## 4. API Endpoints
 
 - `POST /generate`: Forward pipeline endpoint (Prompt -> DFA).
-- `POST /reverse-engineer`: Reverse pipeline endpoint (Image -> DFA + Grammar + Description).
+- `POST /reverse-engineer`: Reads a diagram picture into an unconfirmed DFA.
+- `POST /reverse-engineer/confirm`: Grammar and example strings for a DFA the user confirmed.
 - `POST /export/json`: Exports DFA schema as downloadable JSON.
 - `POST /export/dot`: Exports Graphviz DOT representation.
 - `POST /oracle/verify`: Says which given strings satisfy a condition, and gives example strings.
@@ -100,7 +102,7 @@ To prevent state-space explosion, the system evaluates product upper bounds agai
 | Application | `api.py`: startup, middleware, CORS, error handler, routers | `web`, `main` |
 | HTTP | `web/`: `security`, `limits`, `work` (thread pools), `design`, `errors`, `routers/` | `core`, `main` |
 | System | `main.py`: `DFAGeneratorSystem` and the command line | `core` |
-| Core | `core/`: parser, builders, validator, image agents | nothing above it |
+| Core | `core/`: parser, builders, validator, image reading | nothing above it |
 | Machines | `core/machines/`: one module per machine type, and the simulator | only pydantic |
 
 The frontend is `pages/` (screens), `components/` (parts of a screen) and `api/` (calls to the backend).

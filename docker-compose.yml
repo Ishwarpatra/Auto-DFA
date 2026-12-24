@@ -14,9 +14,13 @@ services:
       # API_KEY is deliberately not passed: the web page sends no key, so setting one
       # makes every request from it fail with 401. Until the page can log in,
       # authentication is off and both ports are published on loopback only.
-      # Passed through only when set; image upload needs one of them.
+      # Passed through only when set. Image upload needs OLLAMA_VISION_MODEL, or a
+      # key together with its model name (see .env.example).
+      - OLLAMA_VISION_MODEL
       - GEMINI_API_KEY
+      - GEMINI_VISION_MODEL
       - OPENROUTER_API_KEY
+      - OPENROUTER_VISION_MODEL
       # LLM Model configuration
       - AUTO_DFA_MODEL=qwen2.5-coder:1.5b
       # Point to host's Ollama (host.docker.internal resolves to host machine)

@@ -48,7 +48,7 @@ not_root() {
 }
 check "backend does not run as root" not_root
 check "no tests in the backend image" in_backend sh -c 'found=$(find /app -name "test_*.py") && test -z "$found"'
-check "vision provider libraries are installed" in_backend python -c 'import google.generativeai, openai'
+check "the vision client library is installed" in_backend python -c 'import openai'
 
 # Uploads: nginx must pass anything the API accepts, and the API's own limit must be the one that applies.
 { printf '\x89PNG\r\n\x1a\n'; head -c 2000000 /dev/zero; } >medium.png
