@@ -1,0 +1,93 @@
+"""The /machines endpoints: what they answer, what they refuse, and who may call them."""
+import pytest
+from fastapi.testclient import TestClient
+
+import api
+from core.machines import ConversionError
+from tests.test_nfa import ENDS_01
+from web import security
+from web.routers import machines
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    api.limiter.reset()
+    yield
+    api.limiter.reset()
+
+
+@pytest.fixture
+def client():
+    return TestClient(api.app)
+
+
+def post(client, path, body, **kwargs):
+    return client.post(f"/machines/{path}", json=body, **kwargs)
+
+
+def test_running_an_nfa(client):
+    reply = post(client, "nfa/run", {"nfa": ENDS_01, "word": "01"})
+    assert reply.status_code == 200
+    body = reply.json()
+    assert body["machine"] == "nfa" and body["outcome"] == "accepted"
+    assert body["path"] == [{"state": "q0", "position": 0}, {"state": "q1", "position": 1},
+                            {"state": "q2", "position": 2}]
+    assert "valid" not in body  # nothing here compares a machine with an English sentence
+
+
+def test_converting_an_nfa_to_a_dfa(client):
+    body = post(client, "nfa/to-dfa", {"nfa": ENDS_01}).json()
+    assert set(body) == {"dfa", "subsets", "steps", "checked"}
+    assert set(body["dfa"]) == {"states", "alphabet", "transitions", "start_state", "accept_states", "reasoning"}
+    assert body["checked"] == {"max_length": 6, "words": 127}
+
+
+@pytest.mark.parametrize("body", [
+    {"nfa": {**ENDS_01, "start_state": "nowhere"}, "word": ""},
+    {"nfa": {**ENDS_01, "machine": "pda"}, "word": ""},
+    {"nfa": ENDS_01},
+    {"nfa": ENDS_01, "word": "0" * 201},
+])
+def test_a_bad_request_is_refused(client, body):
+    assert post(client, "nfa/run", body).status_code == 422
+
+
+def test_a_name_that_is_not_text_is_refused_without_a_crash(client):
+    raw = ('{"nfa":{"states":["\\ud800"],"alphabet":[],"start_state":"\\ud800",'
+           '"accept_states":[],"transitions":{}},"word":"\\ud800"}')
+    reply = client.post("/machines/nfa/run", content=raw, headers={"Content-Type": "application/json"})
+    assert reply.status_code == 422
+
+
+def test_a_word_outside_the_alphabet_is_a_400_with_the_reason(client):
+    reply = post(client, "nfa/run", {"nfa": ENDS_01, "word": "2"})
+    assert reply.status_code == 400
+    assert "not in the alphabet" in reply.json()["detail"]["error"]
+
+
+def test_a_failed_self_check_returns_an_error_and_no_result(client, monkeypatch):
+    def fail(nfa):
+        raise ConversionError("differs")
+
+    monkeypatch.setattr(machines, "subset_construction", fail)
+    reply = post(client, "nfa/to-dfa", {"nfa": ENDS_01})
+    assert reply.status_code == 500
+    assert set(reply.json()) == {"detail"}
+
+
+def test_the_api_key_is_required_when_set(client, monkeypatch):
+    monkeypatch.setattr(security, "API_KEY", "test-secret-key")
+    assert post(client, "nfa/to-dfa", {"nfa": ENDS_01}).status_code == 401
+    assert post(client, "nfa/to-dfa", {"nfa": ENDS_01}, headers={"X-API-Key": "test-secret-key"}).status_code == 200
+
+
+def test_120_requests_a_minute_are_shared_by_all_machine_endpoints(client):
+    for _ in range(120):
+        assert post(client, "nfa/run", {"nfa": ENDS_01, "word": ""}).status_code == 200
+    assert post(client, "nfa/to-dfa", {"nfa": ENDS_01}).status_code == 429
+
+
+def test_the_root_lists_the_addresses(client):
+    listed = client.get("/").json()["endpoints"]
+    for route in machines.router.routes:
+        assert route.path in listed

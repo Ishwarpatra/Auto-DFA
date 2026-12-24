@@ -37,7 +37,7 @@ from main import DFAGeneratorSystem
 from web import security
 from web.errors import is_development
 from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS
-from web.routers import export, generate, health, oracle, reverse
+from web.routers import export, generate, health, machines, oracle, reverse
 from web.security import limiter
 
 
@@ -143,12 +143,15 @@ async def root():
             "/reverse-engineer": "Reverse engineer DFA from image diagram (POST)",
             "/export/json": "Export DFA as JSON file (POST)",
             "/export/dot": "Export DFA as Graphviz DOT file (POST)",
-            "/oracle/verify": "Oracle truth verification (POST)"
+            "/oracle/verify": "Oracle truth verification (POST)",
+            "/machines/nfa/run": "Run an NFA on a word (POST)",
+            "/machines/nfa/to-dfa": "Subset construction, step by step (POST)"
         }
     }
 
 
 app.include_router(oracle.router)
+app.include_router(machines.router)
 
 
 if __name__ == "__main__":
