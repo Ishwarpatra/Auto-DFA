@@ -284,3 +284,40 @@ describe("after the first drawing", () => {
     assert.match((await page.evaluate(findCutOff)).join("; "), /is cut off/);
   });
 });
+
+describe("a DFA too large to draw can be downloaded", () => {
+  const { dfa } = fixtures["divisible by 31"];
+  let page;
+  before(async () => { page = await openPage(VIEWPORTS.laptop); });
+  after(async () => { await page?.close(); });
+
+  const download = async (button) => {
+    await show(page, "divisible by 31");
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click(`text=${button}`)]);
+    return { name: file.suggestedFilename(), text: readFileSync(await file.path(), "utf8") };
+  };
+
+  test("as a picture with every state and arrow", { timeout: 60_000 }, async () => {
+    const { name, text } = await download("Download the diagram");
+    assert.equal(name, "dfa-31-states.svg");
+    const found = await page.evaluate((source) => {
+      const svg = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+      return {
+        root: svg.tagName,
+        size: [Number(svg.getAttribute("width")), Number(svg.getAttribute("height"))],
+        states: svg.querySelectorAll("g.dfa-state").length,
+        arrows: svg.querySelectorAll("g.dfa-arrow").length,
+        markers: svg.querySelectorAll("marker#arrow").length,
+      };
+    }, text);
+    assert.equal(found.root, "svg", "the file is not a readable picture");
+    assert.ok(found.size.every((side) => side > 100), `size ${found.size}`);
+    assert.deepEqual([found.states, found.arrows, found.markers], [dfa.states.length, groupEdges(dfa.transitions).length, 1]);
+  });
+
+  test("as a table with one row for each state", { timeout: 30_000 }, async () => {
+    const { name, text } = await download("Download the table");
+    assert.equal(name, "dfa-31-states.csv");
+    assert.equal(text.trim().split("\r\n").length, dfa.states.length + 1);
+  });
+});

@@ -120,3 +120,28 @@ test("a rendering error shows a way to recover instead of a blank page", () => {
   assert.match(html, /Retry/);
   assert.doesNotMatch(html, /boom/);
 });
+
+const chainOf = (n) => {
+  const states = Array.from({ length: n }, (_, i) => `q${i}`);
+  return {
+    states, alphabet: ["a"], start_state: "q0", accept_states: ["q0"],
+    transitions: Object.fromEntries(states.map((s, i) => [s, { a: states[(i + 1) % n] }])),
+  };
+};
+
+test("a DFA too large to draw can be downloaded as a picture or a table", () => {
+  const html = canvas({ data: { valid: true, dfa: chainOf(31) } });
+  assert.match(html, /Download the diagram/);
+  assert.match(html, /Download the table/);
+});
+
+test("past the size a picture can be made for, only the table is offered", () => {
+  const html = canvas({ data: { valid: true, dfa: chainOf(121) } });
+  assert.doesNotMatch(html, /Download the diagram/);
+  assert.match(html, /Download the table/);
+});
+
+test("a result that failed validation cannot be downloaded", () => {
+  assert.doesNotMatch(canvas({ data: { valid: false, message: "no", dfa: chainOf(31) } }), /Download/);
+  assert.doesNotMatch(canvas({ data: good }), /Download/);
+});

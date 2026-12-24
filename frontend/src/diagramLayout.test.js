@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  clampView, describeDfa, drawingBlocker, layoutDiagram, listNames, pickLayout, traced, transitionRows, viewBoxFor,
-} from "./diagramLayout.js";
+  clampView, describeDfa, drawingBlocker, layoutDiagram, listNames, pickLayout, traced, transitionRows, viewBoxFor, picturable, tableCsv } from "./diagramLayout.js";
 
 const dfa = (accept, transitions) => {
   const states = Object.keys(transitions);
@@ -298,4 +297,26 @@ test("E12 no arrow cuts through the circle it starts or ends at, even when many 
       }
     }
   }
+});
+
+test("the table file has one row for each state, with every transition in its symbol's column", () => {
+  const dfa = {
+    states: ["q1", "q0"], alphabet: ["0", "1"], start_state: "q0", accept_states: ["q1"],
+    transitions: { q0: { 1: "q1", 0: "q0" }, q1: { 0: "q1" } },
+  };
+  assert.equal(tableCsv(dfa), '"state","start","accepting","0","1"\r\n"q0","yes","no","q0","q1"\r\n"q1","no","yes","q1",""\r\n');
+});
+
+test("a name that a spreadsheet would read as a formula is written as text", () => {
+  const dfa = { states: ['=1+"2"'], alphabet: ["-"], start_state: '=1+"2"', accept_states: [], transitions: {} };
+  assert.equal(tableCsv(dfa), '"state","start","accepting","\'-"\r\n"\'=1+""2""","yes","no",""\r\n');
+});
+
+test("a picture is offered only up to a size that can be laid out in reasonable time", () => {
+  const sized = (n) => ({
+    states: Array.from({ length: n }, (_, i) => `q${i}`),
+    transitions: Object.fromEntries(Array.from({ length: n }, (_, i) => [`q${i}`, { a: "q0" }])),
+  });
+  assert.ok(picturable(sized(101)));
+  assert.ok(!picturable(sized(121)));
 });

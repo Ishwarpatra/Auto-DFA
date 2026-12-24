@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import Diagram from "./Diagram";
+import LargeDownload from "./LargeDownload";
 import TransitionList from "./TransitionList";
 import { drawingBlocker, listNames } from "../diagramLayout";
 
@@ -76,7 +77,10 @@ export default function Canvas({ data, loading, error }) {
         )}
         {blocker?.reason === "too-large" && (
           <div className="error-message canvas-notice" role="status">
-            {blocker.detail}
+            <div>
+              {blocker.detail}
+              <LargeDownload key={data.dfa.states.join()} dfa={data.dfa} />
+            </div>
           </div>
         )}
       </div>

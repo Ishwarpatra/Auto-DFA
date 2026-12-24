@@ -20,6 +20,19 @@ function nodeColors(id, dfa) {
   return NODE_COLORS.regular;
 }
 
+// The arrowheads, used on screen and in the downloaded picture.
+export function Markers() {
+  return (
+    <defs>
+      {[["arrow", "#1e293b"], ["arrow-on", "#1d4ed8"]].map(([id, fill]) => (
+        <marker key={id} id={id} markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="11" refY="5.5" orient="auto">
+          <path d="M 0 0 L 12 5.5 L 0 11 L 3 5.5 Z" fill={fill} />
+        </marker>
+      ))}
+    </defs>
+  );
+}
+
 // The drawing itself, with zoom and pan. Canvas mounts a new one for every result,
 // so each result starts at the default view.
 export default function Diagram({ dfa, panelRef }) {
@@ -130,13 +143,7 @@ export default function Diagram({ dfa, panelRef }) {
         onPointerCancel={handlePointerEnd}
         style={{ cursor: isPanning ? "grabbing" : "grab" }}
       >
-        <defs>
-          {[["arrow", "#1e293b"], ["arrow-on", "#1d4ed8"]].map(([id, fill]) => (
-            <marker key={id} id={id} markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="11" refY="5.5" orient="auto">
-              <path d="M 0 0 L 12 5.5 L 0 11 L 3 5.5 Z" fill={fill} />
-            </marker>
-          ))}
-        </defs>
+        <Markers />
         {layout && <Drawing dfa={dfa} layout={layout} highlight={highlight} tracing={tracing} />}
       </svg>
 
@@ -155,7 +162,7 @@ export default function Diagram({ dfa, panelRef }) {
   );
 }
 
-function Drawing({ dfa, layout, highlight, tracing }) {
+export function Drawing({ dfa, layout, highlight, tracing }) {
   const { nodes, edges, startArrow } = layout;
   // "is-on" for what is being traced, "is-dim" for everything else.
   const mark = (on) => (highlight ? (on ? " is-on" : " is-dim") : "");
