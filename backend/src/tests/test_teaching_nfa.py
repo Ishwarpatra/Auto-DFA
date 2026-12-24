@@ -267,3 +267,23 @@ def test_the_numbers_the_lesson_states_about_its_conversions():
         for symbol in word:
             state = second["dfa"]["transitions"][state][symbol]
         assert (state == empty) == ("0" in word and "1" in word), word
+
+
+def test_the_lesson_allows_for_an_epsilon_move_where_a_symbol_arrow_is_missing():
+    lesson = content.lesson("nfa-basics")
+    machine = [b["nfa"] for b in lesson["blocks"] if "nfa" in b][1]
+    assert "0" not in machine["transitions"][machine["start_state"]] and nfa_accepts(machine, "000")
+    said = " ".join(b.get("text", "") for b in lesson["blocks"])
+    assert "no arrow for the next symbol and no ε move stops there" in said
+
+
+HUGE = "k" * 60_000
+
+
+@pytest.mark.parametrize("path,extra", [("mark", {}), ("minimise", {"alphabet": ["0"]})])
+@pytest.mark.parametrize("transitions", [{HUGE: {}}, {"a": {HUGE: "a"}}, {"a": {HUGE: 5}}])
+def test_a_refusal_does_not_repeat_an_oversized_key(client, path, extra, transitions):
+    machine = {"states": ["a"], "start_state": "a", "accept_states": [], "transitions": transitions, **extra}
+    body = {"machine": machine, "exercise_id": "nfa-01"}
+    response = client.post(f"/teaching/{path}", json=body)
+    assert response.status_code == 422 and len(response.content) < 1_000, len(response.content)

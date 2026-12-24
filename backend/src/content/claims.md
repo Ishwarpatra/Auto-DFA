@@ -62,7 +62,7 @@ list differ.
 - `nfa-02` The difference is that a state may have no arrow, one arrow or several arrows for the same symbol.
 - `nfa-03` An NFA accepts a string if at least one way of following the arrows reads the whole string and ends in an accepting state.
 - `nfa-04` If there is no such way, the NFA rejects the string.
-- `nfa-05` A path that reaches a state with no arrow for the next symbol stops there and cannot accept.
+- `nfa-05` A path that reaches a state with no arrow for the next symbol and no ε move stops there and cannot accept.
 - `nfa-06` On a 1, state q0 can stay where it is or move to q1, which amounts to guessing that the last two symbols have started.
 - `nfa-07` A wrong guess does no harm, because one successful path is enough.
 - `nfa-08` An ε move lets an NFA change state without reading a symbol.

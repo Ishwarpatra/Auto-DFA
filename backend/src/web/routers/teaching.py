@@ -8,7 +8,7 @@ import logging
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError as PydanticValidationError
+from pydantic import BaseModel, Field, ValidationError as PydanticValidationError, field_validator
 
 from core.models import DFA
 from core.teaching import content
@@ -47,6 +47,16 @@ class Answer(BaseModel):
     start_state: Name
     accept_states: List[Name] = Field(max_length=MAX_STATES)
     transitions: Dict[Name, Arrows] = Field(max_length=MAX_STATES)
+
+    @field_validator("transitions", mode="before")
+    @classmethod
+    def short_keys(cls, value: Any) -> Any:
+        # A 422 names the keys it rejects, so an oversized one is refused here, unnamed.
+        if isinstance(value, dict):
+            rows = [row for row in value.values() if isinstance(row, dict)]
+            if any(len(key) > 40 for mapping in [value, *rows] for key in mapping):
+                raise ValueError("A state name or symbol has at most 40 characters.")
+        return value
 
 
 class MarkedAnswer(Answer):

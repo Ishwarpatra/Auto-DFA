@@ -9,7 +9,7 @@
         "heading": "What makes an NFA different"
       },
       {
-        "text": "A nondeterministic finite automaton (NFA) has states, an alphabet, transitions, one start state and a set of accepting states, like a DFA. The difference is that a state may have no arrow, one arrow or several arrows for the same symbol. An NFA accepts a string if at least one way of following the arrows reads the whole string and ends in an accepting state. If there is no such way, the NFA rejects the string. A path that reaches a state with no arrow for the next symbol stops there and cannot accept.",
+        "text": "A nondeterministic finite automaton (NFA) has states, an alphabet, transitions, one start state and a set of accepting states, like a DFA. The difference is that a state may have no arrow, one arrow or several arrows for the same symbol. An NFA accepts a string if at least one way of following the arrows reads the whole string and ends in an accepting state. If there is no such way, the NFA rejects the string. A path that reaches a state with no arrow for the next symbol and no ε move stops there and cannot accept.",
         "claims": [
           "nfa-01",
           "nfa-02",
