@@ -190,6 +190,10 @@ SCOPE_OVER_BOTH_HALVES = [
     "at least two 0s or also two 1s side by side",
     "at least two 0s and also two 1s side by side",
     "at least two occurrences of 0 or two 1s next to each other",
+    "at least 10 0s or two 1s next to each other",
+    "at least 12 0s or two 1s next to each other",
+    "at least 11 0s and two 1s in a row",
+    "exactly 0 0s or two 1s next to each other",
     # fragments
     "every run of at least 3 0s",
     "every block of at least two 0s",
@@ -215,6 +219,9 @@ STILL_READ = [
     ("odd numbers of 0", lambda s: s.count("0") % 2 == 1),
     ("equal number of '01' and '10'", lambda s: places(s, "01") == places(s, "10")),
     ("contains 00 or two 1s next to each other", lambda s: "00" in s or "11" in s),
+    # each count has its own words, so nothing is shared
+    ("contains two 0s in a row or two 1s in a row", lambda s: "00" in s or "11" in s),
+    ("two 0s next to each other or two 1s next to each other", lambda s: "00" in s or "11" in s),
 ]
 
 

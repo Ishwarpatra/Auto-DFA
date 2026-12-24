@@ -1409,12 +1409,14 @@ def _separate_conditions(body: str) -> str:
 # "at least two 0s or two 1s next to each other": do the last words belong to both counts?
 _SYMS = r"(?:zeroe?s|ones|[0-9a-z]'?s|\u00a7\d+\u00a7'?s?)"
 # Whatever stands between the two ("or also", ">=", "no more than"), it is the same question.
-_A_COUNT = (r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]) (?:or (?:more|fewer|less) )?"
-            rf"(?:(?:occurrences|copies) of (?:zero|one|[0-9a-z]|\u00a7\d+\u00a7)|{_SYMS})(?![\w])")
+_ADJACENCY_WORDS = (r"(?:next to each other|adjacent to each other|side by side|in a row|consecutively|together"
+                    r"|back to back)")
+# the first of two counts, unless it has such words of its own
+_A_COUNT = (rf"\b{_NUM} (?:or (?:more|fewer|less) )?"
+            rf"(?:(?:occurrences|copies) of (?:zero|one|[0-9a-z]|\u00a7\d+\u00a7)|{_SYMS})(?![\w])"
+            rf"(?! {_ADJACENCY_WORDS}\b)")
 _SHARED_ADJACENCY = (
-    rf"{_A_COUNT}.*?\b(?:and|or)\b.*?(?<![\w])(?:{_NUM} )?{_SYMS} "
-    r"(?P<words>next to each other|adjacent to each other|side by side|in a row|consecutively|together"
-    r"|back to back)\b")
+    rf"{_A_COUNT}.*?\b(?:and|or)\b.*?(?<![\w])(?:{_NUM} )?{_SYMS} (?P<words>{_ADJACENCY_WORDS})\b")
 
 # The only openings under which the first half of "A and B, or C and D" says nothing about the
 # second: a verb, or a bare subject and then a verb. "strings of odd length that ..." does.
