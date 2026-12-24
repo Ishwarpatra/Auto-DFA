@@ -35,7 +35,7 @@ def test_syllabi_topics_lessons_and_exercises_can_be_read(client):
     kiit = client.get("/teaching/syllabi/kiit").json()
     assert kiit["order_confirmed"] is False and kiit["topics"][0]["id"] == "dfa"
     assert client.get("/teaching/topics").json()[0]["id"] == "dfa"
-    assert [lesson["id"] for lesson in client.get("/teaching/lessons").json()] == ["dfa-basics", "minimisation-basics"]
+    assert [lesson["id"] for lesson in client.get("/teaching/lessons").json()] == ["dfa-basics", "nfa-basics", "minimisation-basics"]
     assert client.get("/teaching/lessons/dfa-basics?level=exam").json()["blocks"]
     exercises = client.get("/teaching/exercises?topic=dfa").json()
     assert exercises and all("answer" not in e for e in exercises)

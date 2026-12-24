@@ -4,11 +4,13 @@ import re
 
 import pytest
 
+from core.machines import NFA, subset_construction
 from core.models import DFA
 from core.teaching import compare, content
 from core.teaching.compare import find_difference
 from core.teaching.content import NotFound, mark
 from tests.reference import counterexample, minimal_size, run, words
+from tests.reference_machines import nfa_accepts, same_language
 
 # What each exercise asks, as plain Python. This is the second opinion on every answer.
 RULES = {
@@ -35,8 +37,11 @@ RULES = {
     "minimisation-10": lambda w: w.endswith("ab"),
 }
 
+# The NFA exercises have their own tests, in test_teaching_nfa.py.
 EXERCISES = {e["id"]: e for path in sorted((content.CONTENT / "exercises").glob("*.json"))
-             for e in json.loads(path.read_text(encoding="utf-8"))}
+             for e in json.loads(path.read_text(encoding="utf-8")) if e["topic"] != "nfa"}
+ALL_EXERCISES = {e["id"]: e for path in sorted((content.CONTENT / "exercises").glob("*.json"))
+                 for e in json.loads(path.read_text(encoding="utf-8"))}
 
 
 def answer(dfa):
@@ -158,7 +163,7 @@ def test_a_reference_the_validator_rejects_is_not_used(monkeypatch):
 
 def test_students_never_receive_the_answers():
     shown = content.exercises()
-    assert len(shown) == len(EXERCISES)
+    assert len(shown) == len(ALL_EXERCISES)
     for exercise in shown:
         assert not {"answer", "must_accept", "must_reject"} & set(exercise)
     assert all(e["topic"] == "dfa" for e in content.exercises("dfa"))
@@ -177,13 +182,21 @@ def claims():
     return dict(listed)
 
 
-@pytest.mark.parametrize("identifier", ["dfa-basics", "minimisation-basics"])
+LESSONS = ["dfa-basics", "nfa-basics", "minimisation-basics"]
+BLOCKS = {"heading", "text", "example", "machine", "minimise", "nfa", "subset"}
+
+
+def test_the_lessons_come_in_the_order_of_the_topics():
+    assert [lesson["id"] for lesson in content.lessons()] == LESSONS
+
+
+@pytest.mark.parametrize("identifier", LESSONS)
 def test_every_sentence_of_a_lesson_is_listed_for_the_teacher(identifier):
     listed = claims()
     blocks = content.lesson(identifier)["blocks"]
     used = []
     for block in blocks:
-        assert set(block) & {"heading", "text", "example", "machine", "minimise"}
+        assert set(block) & BLOCKS
         if "text" in block:
             assert block["text"] == " ".join(listed[claim] for claim in block["claims"])
             used += block["claims"]
@@ -193,12 +206,12 @@ def test_every_sentence_of_a_lesson_is_listed_for_the_teacher(identifier):
 
 def test_every_hint_that_states_something_is_listed():
     listed = set(claims().values())
-    for exercise in EXERCISES.values():
+    for exercise in ALL_EXERCISES.values():
         for hint in exercise["hints"]:
             assert hint.endswith("?") or hint in listed, hint
 
 
-@pytest.mark.parametrize("identifier", ["dfa-basics", "minimisation-basics"])
+@pytest.mark.parametrize("identifier", LESSONS)
 @pytest.mark.parametrize("level", ["beginner", "exam"])
 def test_every_lesson_machine_and_string_runs(identifier, level):
     data = content.lesson(identifier, level)
@@ -210,6 +223,11 @@ def test_every_lesson_machine_and_string_runs(identifier, level):
             machine = DFA(**block["machine"])
             for item in block["strings"]:
                 assert run(machine, item["word"]) == item["accepted"]
+        if "nfa" in block:
+            for item in block["strings"]:
+                assert nfa_accepts(block["nfa"], item["word"]) == item["accepted"]
+        if "subset" in block:
+            assert same_language(block["subset"], DFA(**block["result"]["dfa"]))
         if "minimise" in block:
             minimal = DFA(**block["steps"]["minimal"])
             assert find_difference(DFA(**block["minimise"]), minimal) is None
@@ -270,7 +288,7 @@ def test_each_syllabus_lists_the_researched_topics_in_one_order(identifier):
     assert "not confirmed" in data["order_note"]
     assert not any("unit" in t for t in data["topics"])  # no unit numbers are invented
     for topic in data["topics"]:
-        expected = "available" if topic["id"] in ("dfa", "minimisation") else "coming_later"
+        expected = "available" if topic["id"] in ("dfa", "nfa", "minimisation") else "coming_later"
         assert topic["status"] == expected and topic["title"]
 
 
@@ -318,10 +336,14 @@ def test_counterexamples_are_shortest_according_to_an_independent_walk():
 
 
 def test_no_lesson_machine_answers_an_exercise():
-    answers = {i: content.reference(dict(e)) for i, e in EXERCISES.items()}
+    answers = {i: content.reference(dict(e)) for i, e in ALL_EXERCISES.items()}
     for lesson in content.lessons():
         for block in content.lesson(lesson["id"])["blocks"]:
             shown = block.get("dfa") or block.get("minimise") or block.get("machine")
+            if "nfa" in block:
+                shown = subset_construction(NFA(**block["nfa"]))["dfa"].model_dump()
+            if "subset" in block:
+                shown = block["result"]["dfa"]
             if not shown:
                 continue
             for identifier, expected in answers.items():

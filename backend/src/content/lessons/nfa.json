@@ -1,0 +1,283 @@
+[
+  {
+    "id": "nfa-basics",
+    "topic": "nfa",
+    "title": "NFAs and the subset construction",
+    "reviewed": false,
+    "blocks": [
+      {
+        "heading": "What makes an NFA different"
+      },
+      {
+        "text": "A nondeterministic finite automaton (NFA) has states, an alphabet, transitions, one start state and a set of accepting states, like a DFA. The difference is that a state may have no arrow, one arrow or several arrows for the same symbol. An NFA accepts a string if at least one way of following the arrows reads the whole string and ends in an accepting state. If there is no such way, the NFA rejects the string. A path that reaches a state with no arrow for the next symbol and no ε move stops there and cannot accept.",
+        "claims": [
+          "nfa-01",
+          "nfa-02",
+          "nfa-03",
+          "nfa-04",
+          "nfa-05"
+        ]
+      },
+      {
+        "heading": "Example: strings that end with 11"
+      },
+      {
+        "text": "On a 1, state q0 can stay where it is or move to q1, which amounts to guessing that the last two symbols have started. A wrong guess does no harm, because one successful path is enough.",
+        "claims": [
+          "nfa-06",
+          "nfa-07"
+        ]
+      },
+      {
+        "nfa": {
+          "states": [
+            "q0",
+            "q1",
+            "q2"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "q0",
+          "accept_states": [
+            "q2"
+          ],
+          "transitions": {
+            "q0": {
+              "0": [
+                "q0"
+              ],
+              "1": [
+                "q0",
+                "q1"
+              ]
+            },
+            "q1": {
+              "1": [
+                "q2"
+              ]
+            },
+            "q2": {}
+          }
+        },
+        "strings": [
+          {
+            "word": "11",
+            "accepted": true
+          },
+          {
+            "word": "0111",
+            "accepted": true
+          },
+          {
+            "word": "",
+            "accepted": false
+          },
+          {
+            "word": "1",
+            "accepted": false
+          },
+          {
+            "word": "110",
+            "accepted": false
+          }
+        ]
+      },
+      {
+        "heading": "Epsilon moves"
+      },
+      {
+        "text": "An ε move lets an NFA change state without reading a symbol. The ε-closure of a set of states is that set together with every state that can be reached from it using ε moves alone. ε moves make it easy to accept either of two languages: a new start state has an ε move to the start of a machine for each one.",
+        "claims": [
+          "nfa-08",
+          "nfa-09",
+          "nfa-10"
+        ]
+      },
+      {
+        "heading": "Example: only 0s, or only 1s"
+      },
+      {
+        "text": "This machine accepts the strings made only of 0s and the strings made only of 1s, including the empty string. Its start state p has an ε move to q, which reads 0s, and another to r, which reads 1s.",
+        "claims": [
+          "nfa-11",
+          "nfa-12"
+        ]
+      },
+      {
+        "nfa": {
+          "states": [
+            "p",
+            "q",
+            "r"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "p",
+          "accept_states": [
+            "q",
+            "r"
+          ],
+          "transitions": {
+            "p": {
+              "": [
+                "q",
+                "r"
+              ]
+            },
+            "q": {
+              "0": [
+                "q"
+              ]
+            },
+            "r": {
+              "1": [
+                "r"
+              ]
+            }
+          }
+        },
+        "strings": [
+          {
+            "word": "",
+            "accepted": true
+          },
+          {
+            "word": "000",
+            "accepted": true
+          },
+          {
+            "word": "11",
+            "accepted": true
+          },
+          {
+            "word": "01",
+            "accepted": false
+          },
+          {
+            "word": "10",
+            "accepted": false
+          }
+        ]
+      },
+      {
+        "heading": "NFAs and DFAs accept the same languages"
+      },
+      {
+        "text": "A DFA can be read as an NFA that has exactly one choice everywhere. For every NFA there is a DFA that accepts the same language, so NFAs accept exactly the regular languages. Nondeterminism can make a machine much smaller and easier to design, but it does not let it accept any new language.",
+        "claims": [
+          "nfa-13",
+          "nfa-14",
+          "nfa-15"
+        ]
+      },
+      {
+        "heading": "From NFA to DFA: the subset construction"
+      },
+      {
+        "text": "The subset construction builds a DFA each of whose states stands for a set of NFA states. The DFA starts in the set that is the ε-closure of the NFA's start state. To find where a set goes on a symbol, collect every state that an arrow with that symbol reaches from any state in the set, and then take the ε-closure of the result. A set is accepting if it contains at least one accepting state of the NFA. Only the sets that can be reached from the start set need to be built. The empty set, when it appears, is a trap state. An NFA with n states has at most 2 to the power n different sets, so the DFA never needs more states than that. The DFA built this way is not always minimal.",
+        "claims": [
+          "nfa-16",
+          "nfa-17",
+          "nfa-18",
+          "nfa-19",
+          "nfa-20",
+          "nfa-21",
+          "nfa-22",
+          "nfa-23"
+        ]
+      },
+      {
+        "heading": "The first example converted"
+      },
+      {
+        "text": "Converting the first example gives three reachable sets: {q0}, {q0, q1} and {q0, q1, q2}.",
+        "claims": [
+          "nfa-24"
+        ]
+      },
+      {
+        "subset": {
+          "states": [
+            "q0",
+            "q1",
+            "q2"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "q0",
+          "accept_states": [
+            "q2"
+          ],
+          "transitions": {
+            "q0": {
+              "0": [
+                "q0"
+              ],
+              "1": [
+                "q0",
+                "q1"
+              ]
+            },
+            "q1": {
+              "1": [
+                "q2"
+              ]
+            },
+            "q2": {}
+          }
+        }
+      },
+      {
+        "heading": "The second example converted"
+      },
+      {
+        "text": "In the second example the DFA starts in {p, q, r}, the ε-closure of p, and a string holding both 0 and 1 leads to the empty set.",
+        "claims": [
+          "nfa-25"
+        ]
+      },
+      {
+        "subset": {
+          "states": [
+            "p",
+            "q",
+            "r"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "p",
+          "accept_states": [
+            "q",
+            "r"
+          ],
+          "transitions": {
+            "p": {
+              "": [
+                "q",
+                "r"
+              ]
+            },
+            "q": {
+              "0": [
+                "q"
+              ]
+            },
+            "r": {
+              "1": [
+                "r"
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+]

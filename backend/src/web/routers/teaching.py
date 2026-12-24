@@ -5,10 +5,10 @@ Nothing about a student is received or stored. The limits are counted per networ
 address, so they leave room for a class of 80 behind one school connection.
 """
 import logging
-from typing import Annotated, Any, Callable, Dict, List, Literal, Optional
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError as PydanticValidationError
+from pydantic import BaseModel, Field, ValidationError as PydanticValidationError, field_validator
 
 from core.models import DFA
 from core.teaching import content
@@ -36,16 +36,36 @@ Symbol = Annotated[str, Field(min_length=1, max_length=1)]
 Arrows = Annotated[Dict[Name, Name], Field(max_length=36)]
 
 
+# A submitted answer: a DFA arrow names one state, an NFA arrow a list, and "" is epsilon.
+Label = Annotated[str, Field(max_length=40)]
+Targets = Annotated[List[Name], Field(max_length=MAX_STATES)]
+MarkedArrows = Annotated[Dict[Label, Union[Name, Targets]], Field(max_length=37)]
+
+
 class Answer(BaseModel):
     states: List[Name] = Field(max_length=MAX_STATES)
     start_state: Name
     accept_states: List[Name] = Field(max_length=MAX_STATES)
     transitions: Dict[Name, Arrows] = Field(max_length=MAX_STATES)
 
+    @field_validator("transitions", mode="before")
+    @classmethod
+    def short_keys(cls, value: Any) -> Any:
+        # A 422 names the keys it rejects, so an oversized one is refused here, unnamed.
+        if isinstance(value, dict):
+            rows = [row for row in value.values() if isinstance(row, dict)]
+            if any(len(key) > 40 for mapping in [value, *rows] for key in mapping):
+                raise ValueError("A state name or symbol has at most 40 characters.")
+        return value
+
+
+class MarkedAnswer(Answer):
+    transitions: Dict[Name, MarkedArrows] = Field(max_length=MAX_STATES)  # type: ignore[assignment]
+
 
 class MarkRequest(BaseModel):
     exercise_id: Name
-    machine: Answer
+    machine: MarkedAnswer
 
 
 class Machine(Answer):

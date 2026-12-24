@@ -1,0 +1,575 @@
+[
+  {
+    "id": "nfa-01",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings that contain 11. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "CONTAINS",
+      "target": "11"
+    },
+    "must_accept": [
+      "11",
+      "0110",
+      "111"
+    ],
+    "must_reject": [
+      "",
+      "1",
+      "1010"
+    ],
+    "hints": [
+      "What can the machine guess when it reads a 1?",
+      "Once 11 has been read, can anything change the answer?"
+    ]
+  },
+  {
+    "id": "nfa-02",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings that end with 01. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "ENDS_WITH",
+      "target": "01"
+    },
+    "must_accept": [
+      "01",
+      "1101"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "10",
+      "010"
+    ],
+    "hints": [
+      "Which two symbols must the machine guess are the last two?",
+      "What happens to a guess if more symbols follow it?"
+    ]
+  },
+  {
+    "id": "nfa-03",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings whose second symbol from the end is 1. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "nfa": {
+        "states": [
+          "a",
+          "b",
+          "c"
+        ],
+        "alphabet": [
+          "0",
+          "1"
+        ],
+        "start_state": "a",
+        "accept_states": [
+          "c"
+        ],
+        "transitions": {
+          "a": {
+            "0": [
+              "a"
+            ],
+            "1": [
+              "a",
+              "b"
+            ]
+          },
+          "b": {
+            "0": [
+              "c"
+            ],
+            "1": [
+              "c"
+            ]
+          },
+          "c": {}
+        }
+      }
+    },
+    "must_accept": [
+      "10",
+      "011",
+      "0010"
+    ],
+    "must_reject": [
+      "",
+      "1",
+      "01",
+      "100"
+    ],
+    "hints": [
+      "At which 1 should the machine guess that exactly one symbol is left?",
+      "What happens to a path that guessed too early?"
+    ]
+  },
+  {
+    "id": "nfa-04",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings whose third symbol from the end is 0. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "nfa": {
+        "states": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "alphabet": [
+          "0",
+          "1"
+        ],
+        "start_state": "a",
+        "accept_states": [
+          "d"
+        ],
+        "transitions": {
+          "a": {
+            "0": [
+              "a",
+              "b"
+            ],
+            "1": [
+              "a"
+            ]
+          },
+          "b": {
+            "0": [
+              "c"
+            ],
+            "1": [
+              "c"
+            ]
+          },
+          "c": {
+            "0": [
+              "d"
+            ],
+            "1": [
+              "d"
+            ]
+          },
+          "d": {}
+        }
+      }
+    },
+    "must_accept": [
+      "000",
+      "1011",
+      "0110010"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "00",
+      "111"
+    ],
+    "hints": [
+      "How many symbols must follow the guessed 0?",
+      "Compared with guessing the second symbol from the end, what changes?"
+    ]
+  },
+  {
+    "id": "nfa-05",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings that start with 1 or end with 00. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "OR",
+      "children": [
+        {
+          "logic_type": "STARTS_WITH",
+          "target": "1"
+        },
+        {
+          "logic_type": "ENDS_WITH",
+          "target": "00"
+        }
+      ]
+    },
+    "must_accept": [
+      "1",
+      "101",
+      "00",
+      "0100"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "01",
+      "010"
+    ],
+    "hints": [
+      "Can you build one machine for each condition and then join them?",
+      "Which move lets a new start state choose between the two?"
+    ]
+  },
+  {
+    "id": "nfa-06",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings whose length is divisible by 2 or by 3. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "OR",
+      "children": [
+        {
+          "logic_type": "LENGTH_MOD",
+          "target": "0:2"
+        },
+        {
+          "logic_type": "LENGTH_MOD",
+          "target": "0:3"
+        }
+      ]
+    },
+    "must_accept": [
+      "",
+      "00",
+      "010",
+      "1111",
+      "000000"
+    ],
+    "must_reject": [
+      "0",
+      "11111",
+      "0101010"
+    ],
+    "hints": [
+      "Can you build one cycle for length divisible by 2 and another for length divisible by 3?",
+      "How can one start state begin both cycles?"
+    ]
+  },
+  {
+    "id": "nfa-07",
+    "topic": "nfa",
+    "kind": "draw_nfa",
+    "reviewed": false,
+    "question": "Draw an NFA over {0, 1}, with at most 8 states, that accepts exactly the strings made of some 0s followed by some 1s, where either part may be empty. You may use ε moves.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "nfa": {
+        "states": [
+          "a",
+          "b"
+        ],
+        "alphabet": [
+          "0",
+          "1"
+        ],
+        "start_state": "a",
+        "accept_states": [
+          "b"
+        ],
+        "transitions": {
+          "a": {
+            "0": [
+              "a"
+            ],
+            "": [
+              "b"
+            ]
+          },
+          "b": {
+            "1": [
+              "b"
+            ]
+          }
+        }
+      }
+    },
+    "must_accept": [
+      "",
+      "0",
+      "1",
+      "0011"
+    ],
+    "must_reject": [
+      "10",
+      "010",
+      "0110"
+    ],
+    "hints": [
+      "Can a 0 ever follow a 1?",
+      "How can an ε move take you from reading 0s to reading 1s?"
+    ]
+  },
+  {
+    "id": "nfa-08",
+    "topic": "nfa",
+    "kind": "nfa_to_dfa",
+    "reviewed": false,
+    "question": "Use the subset construction to give a DFA, with every arrow, for the same language as this NFA.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "a",
+        "b",
+        "c"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "a",
+      "accept_states": [
+        "c"
+      ],
+      "transitions": {
+        "a": {
+          "0": [
+            "b"
+          ],
+          "1": [
+            "b"
+          ]
+        },
+        "b": {
+          "0": [
+            "c"
+          ]
+        },
+        "c": {
+          "0": [
+            "c"
+          ],
+          "1": [
+            "c"
+          ]
+        }
+      }
+    },
+    "must_accept": [
+      "00",
+      "101"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "01",
+      "110"
+    ],
+    "hints": [
+      "Which set of NFA states is the start state?",
+      "Where does a set go when no state in it has an arrow for the symbol?"
+    ]
+  },
+  {
+    "id": "nfa-09",
+    "topic": "nfa",
+    "kind": "nfa_to_dfa",
+    "reviewed": false,
+    "question": "Use the subset construction to give a DFA, with every arrow, for the same language as this NFA.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "p",
+        "q"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "p",
+      "accept_states": [
+        "q"
+      ],
+      "transitions": {
+        "p": {
+          "1": [
+            "p"
+          ],
+          "": [
+            "q"
+          ]
+        },
+        "q": {
+          "0": [
+            "q"
+          ]
+        }
+      }
+    },
+    "must_accept": [
+      "",
+      "1100",
+      "000"
+    ],
+    "must_reject": [
+      "01",
+      "101"
+    ],
+    "hints": [
+      "What is the ε-closure of the start state?",
+      "Which of your sets are accepting?"
+    ]
+  },
+  {
+    "id": "nfa-10",
+    "topic": "nfa",
+    "kind": "nfa_to_dfa",
+    "reviewed": false,
+    "question": "Use the subset construction to give a DFA, with every arrow, for the same language as this NFA.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "a",
+      "accept_states": [
+        "d"
+      ],
+      "transitions": {
+        "a": {
+          "0": [
+            "a"
+          ],
+          "1": [
+            "a",
+            "b"
+          ]
+        },
+        "b": {
+          "0": [
+            "c"
+          ]
+        },
+        "c": {
+          "1": [
+            "d"
+          ]
+        },
+        "d": {
+          "0": [
+            "d"
+          ],
+          "1": [
+            "d"
+          ]
+        }
+      }
+    },
+    "must_accept": [
+      "101",
+      "01010"
+    ],
+    "must_reject": [
+      "",
+      "11",
+      "1001"
+    ],
+    "hints": [
+      "Do you need a set that no string leads to?",
+      "Which sets contain d?"
+    ]
+  },
+  {
+    "id": "nfa-11",
+    "topic": "nfa",
+    "kind": "nfa_to_dfa",
+    "reviewed": false,
+    "question": "Use the subset construction to give a DFA, with every arrow, for the same language as this NFA.",
+    "alphabet": [
+      "a",
+      "b"
+    ],
+    "machine": {
+      "states": [
+        "x",
+        "y",
+        "z"
+      ],
+      "alphabet": [
+        "a",
+        "b"
+      ],
+      "start_state": "x",
+      "accept_states": [
+        "x"
+      ],
+      "transitions": {
+        "x": {
+          "a": [
+            "y"
+          ]
+        },
+        "y": {
+          "b": [
+            "z"
+          ]
+        },
+        "z": {
+          "": [
+            "x"
+          ]
+        }
+      }
+    },
+    "must_accept": [
+      "",
+      "ab",
+      "abab"
+    ],
+    "must_reject": [
+      "a",
+      "b",
+      "ba",
+      "aab"
+    ],
+    "hints": [
+      "What is the ε-closure of {z}?",
+      "Where does the empty set go on each symbol?"
+    ]
+  }
+]

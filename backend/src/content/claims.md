@@ -56,6 +56,34 @@ list differ.
 - `min-20` The Myhill-Nerode theorem says that a language is regular exactly when there are finitely many such classes.
 - `min-21` For a regular language, the number of classes equals the number of states of its minimal DFA with every arrow.
 
+## NFA lesson
+
+- `nfa-01` A nondeterministic finite automaton (NFA) has states, an alphabet, transitions, one start state and a set of accepting states, like a DFA.
+- `nfa-02` The difference is that a state may have no arrow, one arrow or several arrows for the same symbol.
+- `nfa-03` An NFA accepts a string if at least one way of following the arrows reads the whole string and ends in an accepting state.
+- `nfa-04` If there is no such way, the NFA rejects the string.
+- `nfa-05` A path that reaches a state with no arrow for the next symbol and no ε move stops there and cannot accept.
+- `nfa-06` On a 1, state q0 can stay where it is or move to q1, which amounts to guessing that the last two symbols have started.
+- `nfa-07` A wrong guess does no harm, because one successful path is enough.
+- `nfa-08` An ε move lets an NFA change state without reading a symbol.
+- `nfa-09` The ε-closure of a set of states is that set together with every state that can be reached from it using ε moves alone.
+- `nfa-10` ε moves make it easy to accept either of two languages: a new start state has an ε move to the start of a machine for each one.
+- `nfa-11` This machine accepts the strings made only of 0s and the strings made only of 1s, including the empty string.
+- `nfa-12` Its start state p has an ε move to q, which reads 0s, and another to r, which reads 1s.
+- `nfa-13` A DFA can be read as an NFA that has exactly one choice everywhere.
+- `nfa-14` For every NFA there is a DFA that accepts the same language, so NFAs accept exactly the regular languages.
+- `nfa-15` Nondeterminism can make a machine much smaller and easier to design, but it does not let it accept any new language.
+- `nfa-16` The subset construction builds a DFA each of whose states stands for a set of NFA states.
+- `nfa-17` The DFA starts in the set that is the ε-closure of the NFA's start state.
+- `nfa-18` To find where a set goes on a symbol, collect every state that an arrow with that symbol reaches from any state in the set, and then take the ε-closure of the result.
+- `nfa-19` A set is accepting if it contains at least one accepting state of the NFA.
+- `nfa-20` Only the sets that can be reached from the start set need to be built.
+- `nfa-21` The empty set, when it appears, is a trap state.
+- `nfa-22` An NFA with n states has at most 2 to the power n different sets, so the DFA never needs more states than that.
+- `nfa-23` The DFA built this way is not always minimal.
+- `nfa-24` Converting the first example gives three reachable sets: {q0}, {q0, q1} and {q0, q1, q2}.
+- `nfa-25` In the second example the DFA starts in {p, q, r}, the ε-closure of p, and a string holding both 0 and 1 leads to the empty set.
+
 ## Questions and hints
 
 - `ex-01` Adding a bit d on the right turns the number v into 2v + d.
@@ -75,6 +103,8 @@ list differ.
 - `con-05` A state is described as hopeless when no string read from it leads to an accepting state.
 - `con-06` The exam-level argument is induction on the length of the string: each state's description is true of every string that reaches it.
 - `con-07` The "mistake" shown in an explanation is one moved arrow with a string it gets wrong. It is not claimed to be a common mistake.
+- `con-08` An NFA answer may have at most 8 states.
+- `con-09` A DFA given for an NFA is correct if it accepts the same strings; it need not be the one the subset construction builds.
 
 ## Syllabus lists
 
