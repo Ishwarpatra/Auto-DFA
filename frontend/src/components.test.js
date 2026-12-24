@@ -24,7 +24,7 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
-  for (const name of ["App", "components/Canvas", "components/TransitionList", "components/ErrorBoundary"]) {
+  for (const name of ["App", "pages/GeneratorPage", "components/Canvas", "components/TransitionList", "components/ErrorBoundary"]) {
     components[name.split("/").at(-1)] = (await vite.ssrLoadModule(`/src/${name}.jsx`)).default;
   }
 });
@@ -114,10 +114,22 @@ test("a table that would freeze the page is not built", () => {
 });
 
 test("the prompt box is labelled, and nothing can be sent while it is empty", () => {
-  const html = render("App", {});
+  const html = render("GeneratorPage", {});
   assert.match(html, /<label[^>]*for="dfa-prompt"/);
   assert.match(html, /<textarea id="dfa-prompt"/);
   assert.match(html, /<button class="generate-btn" disabled=""/);
+});
+
+test("the app opens on the front page, with a way to the generator", () => {
+  const html = render("App", {});
+  assert.match(html, /<h1>/);
+  assert.match(html, /for="landing-prompt"/);
+  assert.match(html, /href="#\/app"/);
+});
+
+test("a result that failed validation cannot be run", () => {
+  assert.doesNotMatch(canvas({ data: { valid: false, message: "no", dfa: good.dfa } }), /Run a string/);
+  assert.match(canvas({ data: good }), /Run a string/);
 });
 
 test("a rendering error shows a way to recover instead of a blank page", () => {

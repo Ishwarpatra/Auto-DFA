@@ -18,7 +18,7 @@ from .minimise import minimise_steps
 
 LEVELS = ("beginner", "exam")
 MAX_STATES = 30
-MAX_SYMBOLS = 10
+MAX_SYMBOLS = 16  # hexadecimal
 # Pairs of (DFA state, tracker state) walked before giving up.
 MAX_PAIRS = 5_000
 # A meaning longer than this, or made of more facts, is replaced by example strings.

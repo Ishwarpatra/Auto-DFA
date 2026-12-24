@@ -1,7 +1,19 @@
-// frontend/src/App.jsx - Professional DFA Editor
+// frontend/src/App.jsx - the three screens
+import { useEffect } from "react";
 import GeneratorPage from "./pages/GeneratorPage";
+import LandingPage from "./pages/LandingPage";
+import MapPage from "./pages/MapPage";
+import { useRoute } from "./route";
 import "./App.css";
+import "./pages/pages.css";
 
 export default function App() {
-  return <GeneratorPage />;
+  const { page, prompt, hash, visit } = useRoute();
+  // Braces matter: newer browsers return a promise from scrollTo, which React would call on leaving.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [hash]);
+  if (page === "app") return <GeneratorPage key={prompt ? visit : ""} initialPrompt={prompt} />;
+  if (page === "map") return <MapPage />;
+  return <LandingPage />;
 }

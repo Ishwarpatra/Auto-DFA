@@ -1,36 +1,73 @@
 // Describe a language, see its DFA.
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, generateDfa } from "../api/client";
+import { requestError } from "../api/errors";
+import { explainPrompt } from "../api/teaching";
 import Canvas from "../components/Canvas";
 import ErrorBoundary from "../components/ErrorBoundary";
 import PromptPanel from "../components/PromptPanel";
+import { sameDfa } from "../run";
+import { generatorLink } from "../route";
 
-export default function GeneratorPage() {
-  const [prompt, setPrompt] = useState("");
+export default function GeneratorPage({ initialPrompt = "" }) {
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [dfaData, setDfaData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  // undefined: not here yet; { unavailable: why } when there is none to show
+  const [explanation, setExplanation] = useState(undefined);
+  const [loading, setLoading] = useState(Boolean(initialPrompt));
   const [error, setError] = useState(null);
+  const latest = useRef(0);
+  const built = useRef(""); // the sentence behind the machine on screen
 
-  const handleGenerate = async () => {
+  const explain = useCallback((asked, dfa, id) => {
+    setExplanation(undefined);
+    explainPrompt(asked)
+      .then((answer) => (sameDfa(answer.dfa, dfa)
+        ? answer.explanation
+        : { unavailable: "The explanation that came back was for a different machine." }))
+      .catch((err) => ({ unavailable: requestError(err, API_URL) }))
+      .then((found) => { if (id === latest.current) setExplanation(found); });
+  }, []);
+
+  // Asks for the machine, then for its explanation. An answer to an older request is dropped.
+  const request = useCallback(async (asked) => {
+    const id = ++latest.current;
+    try {
+      const data = await generateDfa(asked);
+      if (id !== latest.current) return;
+      setDfaData(data);
+      setError(null);
+      built.current = asked;
+      if (data.valid === true) explain(asked, data.dfa, id);
+    } catch (err) {
+      if (id !== latest.current) return;
+      console.error(err);
+      setError(requestError(err, API_URL));
+    } finally {
+      if (id === latest.current) setLoading(false);
+    }
+  }, [explain]);
+
+  // A sentence given in the address is built straight away, once.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (initialPrompt && !asked.current) {
+      asked.current = true;
+      request(initialPrompt);
+    }
+  }, [initialPrompt, request]);
+
+  const retryExplanation = () => explain(built.current, dfaData.dfa, latest.current);
+
+  const handleGenerate = () => {
     if (!prompt.trim()) return;
-
+    // The address no longer describes what is on screen: drop the sentence from it, so
+    // that reloading does not bring back an older machine.
+    if (window.location.hash !== generatorLink()) window.history.replaceState(null, "", generatorLink());
     setLoading(true);
     setError(null);
-
-    try {
-      const data = await generateDfa(prompt);
-      setDfaData(data);
-    } catch (err) {
-      console.error(err);
-      // Check if it's a network error (fetch failed entirely)
-      if (err.name === "TypeError" && err.message.includes("fetch")) {
-        setError(`Cannot connect to API at ${API_URL}. Ensure the backend is running.`);
-      } else {
-        setError(err.message || "Error: Ensure the Python API is running.");
-      }
-    } finally {
-      setLoading(false);
-    }
+    setExplanation(undefined);
+    request(prompt);
   };
 
   return (
@@ -40,7 +77,7 @@ export default function GeneratorPage() {
 
         {/* Main Canvas - wrapped in ErrorBoundary */}
         <ErrorBoundary>
-          <Canvas data={dfaData} loading={loading} error={error} />
+          <Canvas data={dfaData} loading={loading} error={error} explanation={explanation} onRetryExplanation={retryExplanation} />
         </ErrorBoundary>
       </div>
     </div>
