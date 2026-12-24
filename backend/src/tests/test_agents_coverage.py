@@ -3,7 +3,7 @@ import os
 from unittest.mock import patch, MagicMock
 import pytest
 from core.architect import ArchitectAgent
-from core.vision import VisionAgent, DescriberAgent, ReaderUnavailable
+from core.vision import VisionAgent, ReaderUnavailable
 from core.models import DFA, LogicSpec
 from core.product import ProductConstructionEngine
 
@@ -204,72 +204,3 @@ class TestVisionAgentCoverage:
         agent = VisionAgent(providers=[mock_provider])
         with pytest.raises(ValueError, match="names a state that is not in the diagram"):
             agent.process_image("fake_b64")
-
-
-class TestDescriberAgentCoverage:
-    @pytest.fixture
-    def dfa_sample(self):
-        return DFA(
-            states=["q0", "q1"],
-            alphabet=["0", "1"],
-            transitions={"q0": {"0": "q0", "1": "q1"}, "q1": {"0": "q0", "1": "q1"}},
-            start_state="q0",
-            accept_states=["q1"]
-        )
-
-    def test_init_with_env_keys(self):
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake_gemini", "OPENROUTER_API_KEY": "fake_or"}):
-            with patch("core.providers.GeminiProvider") as mock_gemini, patch("core.providers.OpenRouterProvider") as mock_or:
-                agent = DescriberAgent()
-                assert len(agent.providers) == 2
-
-    def test_describe_provider_returns_dict(self, dfa_sample):
-        mock_provider = MagicMock()
-        mock_provider.get_models.return_value = ["mock-model"]
-        mock_provider.call.return_value = {"description": "Language ending in 1"}
-
-        agent = DescriberAgent(providers=[mock_provider])
-        desc = agent.describe(dfa_sample, {})
-        assert desc == "Language ending in 1"
-
-        mock_provider.call.return_value = {"sentence": "Accepts binary strings ending with 1."}
-        assert agent.describe(dfa_sample, {}) == "Accepts binary strings ending with 1."
-
-        mock_provider.call.return_value = {"any_key": "Another valid long description text."}
-        assert agent.describe(dfa_sample, {}) == "Another valid long description text."
-
-    def test_describe_provider_returns_str(self, dfa_sample):
-        mock_provider = MagicMock()
-        mock_provider.get_models.return_value = ["mock-model"]
-        mock_provider.call.return_value = "Strings ending in 1."
-
-        agent = DescriberAgent(providers=[mock_provider])
-        desc = agent.describe(dfa_sample, {})
-        assert desc == "Strings ending in 1."
-
-    def test_heuristic_describe_branches(self):
-        agent = DescriberAgent(providers=[])
-
-        # 1. Empty language
-        dfa_empty = DFA(
-            states=["q0"], alphabet=["0", "1"],
-            transitions={"q0": {"0": "q0", "1": "q0"}},
-            start_state="q0", accept_states=[]
-        )
-        assert "accepts no strings" in agent._heuristic_describe(dfa_empty, {})
-
-        # 2. All strings language
-        dfa_all = DFA(
-            states=["q0"], alphabet=["0", "1"],
-            transitions={"q0": {"0": "q0", "1": "q0"}},
-            start_state="q0", accept_states=["q0"]
-        )
-        assert "all strings" in agent._heuristic_describe(dfa_all, {})
-
-        # 3. Arbitrary language
-        dfa_arb = DFA(
-            states=["q0", "q1"], alphabet=["0", "1"],
-            transitions={"q0": {"0": "q0", "1": "q1"}, "q1": {"0": "q0", "1": "q1"}},
-            start_state="q0", accept_states=["q1"]
-        )
-        assert "regular language" in agent._heuristic_describe(dfa_arb, {})

@@ -20,9 +20,8 @@ structlog==26.1.0
 # HTTP client (LLM repair engine)
 requests==2.34.2
 
-# Vision providers for image upload (core/providers.py). google-generativeai is
-# deprecated upstream; its successor, google-genai, needs a code change.
-google-generativeai==0.8.6
+# Vision providers for image upload (core/providers.py): Ollama, Gemini and
+# OpenRouter are all reached through this one client.
 openai==3.76.1
 
 # Pulled in by the packages above

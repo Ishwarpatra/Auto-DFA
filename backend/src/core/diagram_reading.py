@@ -204,6 +204,22 @@ def assemble(
     )
 
 
+def check_machine(
+    states: List[str],
+    alphabet: List[str],
+    start_state: str,
+    accept_states: List[str],
+    transitions: Dict[str, Dict[str, str]],
+) -> DFA:
+    """A machine the user edited, held to the same checks as a reading."""
+    edges = [
+        (source, target, [symbol])
+        for source, row in transitions.items()
+        for symbol, target in row.items()
+    ]
+    return assemble(states, [start_state], accept_states, edges, alphabet)
+
+
 def missing_arrows(dfa: DFA) -> List[Problem]:
     """Every (state, symbol) with no arrow. Such a string is rejected."""
     return [
@@ -212,6 +228,46 @@ def missing_arrows(dfa: DFA) -> List[Problem]:
         for symbol in dfa.alphabet
         if symbol not in dfa.transitions.get(state, {})
     ]
+
+
+def example_strings(dfa: DFA, how_many: int = 5) -> Dict[str, List[str]]:
+    """
+    The shortest strings the DFA accepts and rejects, in shortlex order.
+
+    Found on the machine itself, so it stays quick for large alphabets. A DFA
+    that accepts anything accepts a string no longer than its number of states,
+    so an empty list means there is none.
+    """
+    symbols = sorted(dfa.alphabet)
+    accepting = set(dfa.accept_states)
+    states = [*dfa.states, None]  # None: an arrow was missing, so the string is lost
+
+    def step(state: Optional[str], symbol: str) -> Optional[str]:
+        return None if state is None else dfa.transitions.get(state, {}).get(symbol)
+
+    def shortest(accepted: bool) -> List[str]:
+        # reach[n]: the states from which some string of n symbols ends as wanted
+        reach = [{state for state in states if (state in accepting) == accepted}]
+        found: List[str] = []
+        for length in range(2 * len(dfa.states) + 3):
+            if length:
+                reach.append({s for s in states if any(step(s, a) in reach[-1] for a in symbols)})
+            # Depth first in symbol order, only along paths that do end as wanted.
+            waiting: List[Tuple[Optional[str], str]] = []
+            if dfa.start_state in reach[length]:
+                waiting.append((dfa.start_state, ""))
+            while waiting and len(found) < how_many:
+                state, word = waiting.pop()
+                if len(word) == length:
+                    found.append(word)
+                    continue
+                for symbol in reversed(symbols):
+                    following = step(state, symbol)
+                    if following in reach[length - len(word) - 1]:
+                        waiting.append((following, word + symbol))
+        return found
+
+    return {"accepted": shortest(True), "rejected": shortest(False)}
 
 
 IMAGE_SIGNATURES = (

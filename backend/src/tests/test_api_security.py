@@ -528,14 +528,13 @@ def slow_dump(system):
 
 @pytest.fixture
 def diagram_reader():
-    """Vision and describer agents that succeed."""
+    """A vision agent that succeeds."""
     dfa = DFA(
         states=["q0"], alphabet=["0"], transitions={"q0": {"0": "q0"}},
         start_state="q0", accept_states=["q0"],
     )
-    with patch("web.routers.reverse.VisionAgent") as vision, patch("web.routers.reverse.DescriberAgent") as describer:
+    with patch("web.routers.reverse.VisionAgent") as vision:
         vision.return_value.process_image.return_value = dfa
-        describer.return_value.describe.return_value = "Accepts every string of 0s."
         yield
 
 

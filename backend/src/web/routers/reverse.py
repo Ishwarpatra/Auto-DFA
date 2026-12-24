@@ -1,4 +1,9 @@
-"""POST /reverse-engineer: from a picture of a state diagram to a DFA and a description."""
+"""
+From a picture of a state diagram to a DFA.
+
+POST /reverse-engineer reads the picture. POST /reverse-engineer/confirm takes
+the machine the user has checked and computes its grammar and example strings.
+"""
 import base64
 import logging
 from typing import Any, Dict, List, Optional
@@ -6,8 +11,14 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from core import DescriberAgent, GrammarBuilder, VisionAgent
-from core.diagram_reading import DiagramRefused, image_type, missing_arrows
+from core import GrammarBuilder, VisionAgent
+from core.diagram_reading import (
+    DiagramRefused,
+    check_machine,
+    example_strings,
+    image_type,
+    missing_arrows,
+)
 from core.vision import ReaderUnavailable
 from web import work
 from web.limits import MAX_IMAGE_SIZE_BYTES
@@ -21,56 +32,83 @@ router = APIRouter()
 
 class ReverseEngineerResponse(BaseModel):
     success: bool
-    dfa: Optional[Dict[str, Any]] = None
-    problems: List[Dict[str, str]] = []
+    valid: bool = False  # always: the program never checks a machine against a picture
+    status: str  # "needs_confirmation" or "confirmed_by_user"
+    dfa: Dict[str, Any]
+    problems: List[Dict[str, str]]
     grammar: Optional[Dict[str, List[str]]] = None
     grammar_formatted: Optional[str] = None
-    description: Optional[str] = None
-    valid: bool = False
-    message: Optional[str] = None
-    error: Optional[str] = None
+    examples: Optional[Dict[str, List[str]]] = None
+    message: str
+
+
+class EditedMachine(BaseModel):
+    states: List[str]
+    alphabet: List[str]
+    start_state: str
+    accept_states: List[str]
+    transitions: Dict[str, Dict[str, str]]
+
+
+class ConfirmRequest(BaseModel):
+    dfa: EditedMachine
 
 
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 
+UNCONFIRMED = (
+    "Read by AI and not compared with the image. Check every state and arrow against "
+    "your picture, correct what is wrong, then confirm."
+)
+CONFIRMED = (
+    "The grammar and examples are computed from the machine you confirmed. "
+    "The program did not compare it with any picture."
+)
+
 
 def _read_diagram(base64_img: str, mime_type: str) -> bytes:
-    """The three phases of /reverse-engineer. Blocking: call through vision_pool."""
-    # Step 1: VisionAgent perception
-    vision_agent = VisionAgent()
-    dfa_obj = vision_agent.process_image(base64_img, mime_type)
-
-    # Step 2: GrammarBuilder mathematical formalization
-    grammar = GrammarBuilder.build_from_dfa(dfa_obj)
-    grammar_formatted = GrammarBuilder.format_grammar(grammar)
-
-    # Step 3: DescriberAgent translation
-    describer_agent = DescriberAgent()
-    description = describer_agent.describe(dfa_obj, grammar)
-
+    """Ask the model and build the DFA. Blocking: call through vision_pool."""
+    dfa = VisionAgent().process_image(base64_img, mime_type)
     return ReverseEngineerResponse(
         success=True,
-        dfa=dfa_obj.model_dump(),
-        problems=missing_arrows(dfa_obj),
-        grammar=grammar,
-        grammar_formatted=grammar_formatted,
-        description=description,
-        # A well-formed machine is not necessarily the one in the picture.
-        valid=False,
-        message="The structure was checked, but the automaton was not compared with the image."
+        status="needs_confirmation",
+        dfa=dfa.model_dump(),
+        problems=missing_arrows(dfa),
+        message=UNCONFIRMED,
     ).model_dump_json().encode("utf-8")
+
+
+def _confirm(edited: EditedMachine) -> bytes:
+    """Grammar and example strings for a confirmed machine. No model is involved."""
+    dfa = check_machine(**edited.model_dump())
+    grammar = GrammarBuilder.build_from_dfa(dfa)
+    return ReverseEngineerResponse(
+        success=True,
+        status="confirmed_by_user",
+        dfa=dfa.model_dump(),
+        problems=missing_arrows(dfa),
+        grammar=grammar,
+        grammar_formatted=GrammarBuilder.format_grammar(grammar),
+        examples=example_strings(dfa),
+        message=CONFIRMED,
+    ).model_dump_json().encode("utf-8")
+
+
+def _refused(refusal: DiagramRefused) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": str(refusal), "error_type": "DFAValidationError", "problems": refusal.problems}
+    )
 
 
 @router.post("/reverse-engineer", response_model=ReverseEngineerResponse, dependencies=[Depends(verify_api_key)])
 @limiter.limit("10/minute")
 async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
     """
-    Reverse Engineer a DFA from an uploaded state diagram image.
+    Read a DFA from an uploaded state diagram image.
 
-    3-Phase Neuro-Symbolic Pipeline:
-    1. Perception (AI): VisionAgent parses image -> strict DFA model + DeterministicValidator.
-    2. Formalization (Deterministic Math): GrammarBuilder computes Right-Linear Regular Grammar.
-    3. Translation (AI): DescriberAgent translates DFA + Grammar into a natural language sentence.
+    A vision model lists what is drawn and code builds the DFA from that list.
+    The result is unconfirmed: send it, corrected, to /reverse-engineer/confirm.
     """
     if not file:
         raise HTTPException(
@@ -126,10 +164,7 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
             detail={"error": "Reading pictures is not available at the moment.", "error_type": "ServiceUnavailable"}
         )
     except DiagramRefused as refusal:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": str(refusal), "error_type": "DFAValidationError", "problems": refusal.problems}
-        )
+        raise _refused(refusal)
     except ValueError as error:
         logger.warning(f"[API] Reverse engineering validation failed: {error}")
         raise HTTPException(
@@ -142,3 +177,14 @@ async def reverse_engineer_dfa(request: Request, file: UploadFile = File(...)):
             status_code=500,
             detail={"error": "Failed to reverse engineer DFA diagram.", "error_type": "RuntimeError"}
         )
+
+
+@router.post("/reverse-engineer/confirm", response_model=ReverseEngineerResponse,
+             dependencies=[Depends(verify_api_key)])
+@limiter.limit("30/minute")
+async def confirm_diagram(request: Request, body: ConfirmRequest):
+    """Grammar and example strings for the machine the user has checked. No model is used."""
+    try:
+        return json_response(await work.compute_pool.run(_confirm, body.dfa))
+    except DiagramRefused as refusal:
+        raise _refused(refusal)
