@@ -1,0 +1,33 @@
+{
+ "kind": "textbook",
+ "set": "score",
+ "dfa": {
+  "states": [
+   "0",
+   "1",
+   "2"
+  ],
+  "alphabet": [
+   "a",
+   "b"
+  ],
+  "start_state": "0",
+  "accept_states": [
+   "0"
+  ],
+  "transitions": {
+   "0": {
+    "b": "0",
+    "a": "1"
+   },
+   "1": {
+    "b": "1",
+    "a": "2"
+   },
+   "2": {
+    "b": "2",
+    "a": "0"
+   }
+  }
+ }
+}

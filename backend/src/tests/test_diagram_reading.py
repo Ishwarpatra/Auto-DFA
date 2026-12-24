@@ -3,11 +3,13 @@ Reading a state diagram from a picture (issue #6).
 
 No test here calls a model: every provider is a fake.
 """
+import importlib.util
 import itertools
 import json
 import logging
 import random
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -16,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
-from core.diagram_reading import example_strings
+from core.diagram_reading import check_machine, example_strings, image_type
 from core.models import DFA
 from core.providers import VisionProvider
 from core.vision import VisionAgent
@@ -498,3 +500,98 @@ def test_example_strings_stay_quick_for_the_largest_machine():
     dfa = DFA(states=states, alphabet=symbols, transitions=transitions, start_state="q0", accept_states=["q29"])
     found = example_strings(dfa)
     assert found["accepted"][0] == "0" * 29 and len(found["accepted"]) == 5
+
+
+# ---------------------------------------------------------------------------
+# The accuracy script (backend/qa/diagram_eval), tried with fake readers only
+# ---------------------------------------------------------------------------
+
+EVAL_DIR = Path(__file__).resolve().parents[2] / "qa" / "diagram_eval"
+
+
+@pytest.fixture(scope="module")
+def evaluate():
+    spec = importlib.util.spec_from_file_location("diagram_evaluate", EVAL_DIR / "evaluate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def as_reading(dfa):
+    """What a perfect reader would report for this machine."""
+    return reading(
+        states=dfa["states"],
+        start_states=[dfa["start_state"]],
+        accept_states=dfa["accept_states"],
+        arrows=[arrow(s, t, a) for s, row in dfa["transitions"].items() for a, t in row.items()],
+    )
+
+
+def case(tmp_path, name, answer):
+    (tmp_path / f"{name}.png").write_bytes(PNG)
+    (tmp_path / f"{name}.json").write_text(json.dumps(answer), encoding="utf-8")
+
+
+TRUTH = {"kind": "textbook", "set": "score", "dfa": machine()}
+SHOULD_REFUSE = {"kind": "refuse", "set": "score", "expect": "refused"}
+WRONG_ACCEPT = reading(accept_states=["q0"])
+GAP = reading(arrows=[arrow("q0", "q0", "0"), arrow("q0", "q1", "1"), arrow("q1", "q0", "0")])
+
+
+@pytest.mark.parametrize("answer,reply,outcome", [
+    (TRUTH, reading(), "exact"),
+    (TRUTH, WRONG_ACCEPT, "silently wrong"),
+    (TRUTH, GAP, "wrong, gaps listed"),
+    (TRUTH, reading(start_states=[]), "refused"),
+    (TRUTH, ConnectionError("down"), "no answer"),
+    (SHOULD_REFUSE, reading(start_states=[]), "refused"),
+    (SHOULD_REFUSE, reading(), "silently wrong"),
+])
+def test_each_run_is_counted_once_and_honestly(evaluate, tmp_path, answer, reply, outcome):
+    case(tmp_path, "one", answer)
+    cases = evaluate.load_cases(tmp_path)
+    results = evaluate.run(cases, VisionAgent(providers=[Fake(reply)]), runs=3)
+    assert [r["outcome"] for r in results] == [outcome] * 3
+
+
+def test_the_report_says_what_was_not_measured(evaluate, tmp_path):
+    case(tmp_path, "good", TRUTH)
+    case(tmp_path, "bad", {**TRUTH, "kind": "app"})
+    cases = evaluate.load_cases(tmp_path)
+    provider = Fake(WRONG_ACCEPT, reading())
+    report = evaluate.report(evaluate.run(cases, VisionAgent(providers=[provider]), runs=1))
+    assert "same language: not measured" in report
+    assert "app" in report and "textbook" in report
+    assert "1 of 1" in report
+
+
+def test_the_script_asks_nothing_when_no_model_is_named(evaluate, openai_library, capsys):
+    assert evaluate.main([]) == 2
+    assert "No model is named" in capsys.readouterr().out
+    assert models_asked(openai_library) == []
+
+
+def test_the_committed_answers_are_machines_and_their_pictures_are_there(evaluate):
+    cases = evaluate.load_cases(EVAL_DIR / "cases")
+    assert {c["kind"] for c in cases} == {"app", "textbook", "refuse"}
+    assert {c["set"] for c in cases} == {"tune", "score"}
+    for one in cases:
+        assert image_type(one["image"].read_bytes()) == "image/png", one["name"]
+        if one["kind"] != "refuse":
+            check_machine(**one["dfa"])
+
+
+def test_a_perfect_reader_scores_every_committed_picture(evaluate):
+    # Proves the script and the answer files agree. It says nothing about any model.
+    cases = evaluate.load_cases(EVAL_DIR / "cases")
+    good = [c for c in cases if c["kind"] != "refuse"]
+    provider = Fake(*[as_reading(c["dfa"]) for c in good])
+    results = evaluate.run(good, VisionAgent(providers=[provider]), runs=1)
+    assert {r["outcome"] for r in results} == {"exact"}
+
+
+def test_an_empty_list_of_providers_means_none(openai_library, monkeypatch):
+    # So that a test, or a caller, that passes no services can never reach a real one.
+    monkeypatch.setenv("OLLAMA_VISION_MODEL", "local-model")
+    assert VisionAgent(providers=[]).providers == []
+    assert len(VisionAgent().providers) == 1

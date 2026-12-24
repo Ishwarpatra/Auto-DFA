@@ -1,0 +1,23 @@
+{
+ "kind": "app",
+ "set": "score",
+ "dfa": {
+  "states": [
+   "q0"
+  ],
+  "alphabet": [
+   "0",
+   "1"
+  ],
+  "start_state": "q0",
+  "accept_states": [
+   "q0"
+  ],
+  "transitions": {
+   "q0": {
+    "0": "q0",
+    "1": "q0"
+   }
+  }
+ }
+}

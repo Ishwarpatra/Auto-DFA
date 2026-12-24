@@ -70,10 +70,7 @@ class VisionAgent:
         self.model_override = model
         # Seconds for all the attempts on one picture together.
         self.time_limit = time_limit
-        self.providers = list(providers) if providers is not None else []
-
-        if not self.providers:
-            self.providers = _configured_providers()
+        self.providers = list(providers) if providers is not None else _configured_providers()
 
         self.system_prompt = (
             "You transcribe pictures of automaton state diagrams. Report only what is drawn. "
