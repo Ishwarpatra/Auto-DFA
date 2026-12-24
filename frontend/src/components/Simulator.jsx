@@ -117,8 +117,14 @@ export default function Simulator({ dfa, run, explanation: answer, onRetryExplan
       )}
       {unavailable && (
         <p className="reading is-missing" role="status">
-          <span>Not read back</span> {unavailable} <em>Check the diagram against your sentence yourself.</em>{" "}
-          <button type="button" onClick={onRetryExplanation}>Try again</button>
+          <span>Not read back</span> {unavailable} <em>Check the machine against your sentence yourself.</em>{" "}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.closest(".dock").querySelector(".dock-tabs button").focus();
+              onRetryExplanation();
+            }}
+          >Try again</button>
         </p>
       )}
       <div className="dock-tabs">

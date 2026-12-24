@@ -50,8 +50,10 @@ export default function LandingPage() {
           <div>
             <h2 id="refusals-title">It says no rather than guess</h2>
             <p>
-              A wrong machine that looks right teaches the wrong thing. A sentence with two readings, or a
-              language no finite machine can accept, gets a reason instead of a drawing. Every machine that
+              A wrong machine that looks right teaches the wrong thing. A sentence that could mean two
+              different machines, or a language no finite machine can accept, gets a reason instead of a
+              drawing. Where the sentence leaves something unsaid, such as the number base, the "Read as"
+              line says what was assumed. Every machine that
               is drawn has first been checked against a second, separately written definition of what the
               app understood. Whether it understood you is for you to check, on the "Read as" line.
             </p>

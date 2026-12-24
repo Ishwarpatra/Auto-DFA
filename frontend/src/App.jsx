@@ -8,12 +8,12 @@ import "./App.css";
 import "./pages/pages.css";
 
 export default function App() {
-  const { page, prompt, hash } = useRoute();
+  const { page, prompt, hash, visit } = useRoute();
   // Braces matter: newer browsers return a promise from scrollTo, which React would call on leaving.
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [hash]);
-  if (page === "app") return <GeneratorPage key={prompt} initialPrompt={prompt} />;
+  if (page === "app") return <GeneratorPage key={prompt ? visit : ""} initialPrompt={prompt} />;
   if (page === "map") return <MapPage />;
   return <LandingPage />;
 }

@@ -2,9 +2,17 @@
 // and the back button works.
 import { useSyncExternalStore } from "react";
 
+// Counts the moves made by links, the back button and the address bar. The generator
+// tidies the address without moving, so the address alone cannot tell them apart.
+let visits = 0;
+
 const listen = (changed) => {
-  window.addEventListener("hashchange", changed);
-  return () => window.removeEventListener("hashchange", changed);
+  const moved = () => {
+    visits += 1;
+    changed();
+  };
+  window.addEventListener("hashchange", moved);
+  return () => window.removeEventListener("hashchange", moved);
 };
 
 export function parseRoute(hash) {
@@ -16,6 +24,7 @@ export function parseRoute(hash) {
 export const generatorLink = (prompt = "") => (prompt ? `#/app?q=${encodeURIComponent(prompt)}` : "#/app");
 
 export function useRoute() {
-  const hash = useSyncExternalStore(listen, () => window.location.hash, () => "");
-  return { ...parseRoute(hash), hash };
+  const at = useSyncExternalStore(listen, () => `${visits} ${window.location.hash}`, () => "0 ");
+  const hash = at.slice(at.indexOf(" ") + 1);
+  return { ...parseRoute(hash), hash, visit: at };
 }

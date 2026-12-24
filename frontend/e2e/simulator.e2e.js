@@ -27,7 +27,7 @@ let url;
 before(async () => {
   outDir = mkdtempSync(join(tmpdir(), "autodfa-run-"));
   await build({ root, logLevel: "error", build: { outDir, emptyOutDir: true } });
-  const port = Number(process.env.E2E_PORT ?? 5252);
+  const port = Number(process.env.E2E_RUN_PORT ?? 5252);
   server = await preview({ root, logLevel: "error", build: { outDir }, preview: { port, strictPort: true, host: "127.0.0.1" } });
   url = `http://127.0.0.1:${port}/`;
   for (const channel of process.env.E2E_BROWSER_CHANNEL ? [process.env.E2E_BROWSER_CHANNEL] : ["chrome", "msedge"]) {
@@ -79,7 +79,7 @@ test("a string is read to the end, and the keyboard stays on the button used", a
 
 test("a reading that cannot be loaded is said out loud and can be asked for again", async () => {
   const page = await built({ refusals: 1 });
-  await page.getByText("Check the diagram against your sentence yourself.").waitFor();
+  await page.getByText("Check the machine against your sentence yourself.").waitFor();
   assert.match(await page.locator(".reading").textContent(), /The server is busy/);
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Check that this is what you meant.").waitFor();
@@ -113,5 +113,15 @@ test("the tape says when it is full", async () => {
   const page = await built();
   await type(page, "0".repeat(45));
   await page.getByText("A string here can be at most 40 symbols.").waitFor();
+  await page.close();
+});
+
+test("the first link still builds after another sentence was generated", async () => {
+  const page = await built();
+  await page.getByLabel("Describe a language").fill("ends with 'a'");
+  await page.getByRole("button", { name: "Generate DFA" }).click();
+  await page.waitForFunction(() => window.location.hash === "#/app");
+  await page.evaluate(() => { window.location.hash = "#/app?q=contains%20'01'"; });
+  await page.waitForFunction(() => document.querySelector("#dfa-prompt").value === "contains '01'");
   await page.close();
 });
