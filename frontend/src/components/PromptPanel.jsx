@@ -34,13 +34,7 @@ export default function PromptPanel({ prompt, loading, onPromptChange, onGenerat
           <textarea
             id="dfa-prompt"
             className="prompt-textarea"
-            placeholder="Enter a natural language description...
-
-Examples:
-• Strings ending with 'a'
-• Contains substring '01'
-• Even number of 1s
-• Divisible by 3"
+            placeholder="For example: even number of 1s"
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={handleKeyPress}

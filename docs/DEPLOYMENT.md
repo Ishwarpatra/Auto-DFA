@@ -5,21 +5,18 @@
 Deploy both frontend and backend services:
 
 ```bash
-# 1. Ensure Ollama is running on the host
-ollama serve
-
-# 2. Pull the required model
-ollama pull qwen2.5-coder:1.5b
-
-# 3. Start all services
+# 1. Start all services
 docker compose up -d --build
 
-# 4. Verify service health
+# 2. Verify service health
 curl http://localhost:8000/health
 ```
 
 - **Frontend**: http://localhost:5173
 - **Backend API**: http://localhost:8000
+
+Building a DFA from English needs no model, so nothing else has to be installed. Only
+image upload needs one: a local Ollama vision model or a cloud key (see below).
 
 ---
 
@@ -27,7 +24,7 @@ curl http://localhost:8000/health
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUTO_DFA_MODEL` | `qwen2.5-coder:1.5b` | Ollama model name |
+| `AUTO_DFA_MODEL` | `qwen2.5-coder:1.5b` | Ollama model for the command-line tool's optional repair; the web API does not call it |
 | `AUTO_DFA_MAX_PRODUCT_STATES` | `2000` | Max product DFA states (safety limit) |
 | `OLLAMA_URL` | `http://localhost:11434/api/generate` | Ollama API endpoint |
 | `OLLAMA_VISION_MODEL` | *(unset)* | Image upload: a local model that reads pictures (uses the server in `OLLAMA_URL`). When set, no cloud reader is used |
@@ -142,10 +139,9 @@ volumes:
 
 ## Scaling Notes
 
-- The backend forward pipeline is CPU-bound during local Ollama inference. Scale horizontally with multiple workers:
+- Building a DFA is CPU-bound. To use more than one core, run several workers:
   ```bash
   uvicorn api:app --workers 4 --host 0.0.0.0 --port 8000
   ```
 - The frontend is compiled into static assets served via Nginx.
-- For higher inference throughput, run Ollama on GPU hardware.
 - Image upload is experimental and its accuracy is unmeasured (README, "Image upload"). With Docker, a local model runs on the host: on Linux, Ollama must listen on an address the containers can reach.

@@ -55,7 +55,7 @@ async def generate_dfa(request: Request, query: QueryRequest):
         - 400: Bad request (invalid prompt format)
         - 401: Unauthorized (invalid API key)
         - 429: Too many requests
-        - 503: Service unavailable (Ollama not running)
+        - 503: Service unavailable (not started, or too busy)
         - 500: Internal server error
     """
     request_id = str(uuid.uuid4())[:8]
@@ -75,14 +75,14 @@ async def generate_dfa(request: Request, query: QueryRequest):
         raise
         
     except LLMConnectionError as e:
-        # LLM/Ollama service errors
-        logger.error(f"[API] Ollama connection error: {str(e)}")
+        # Model service errors
+        logger.error(f"[API] Model service error: {str(e)}")
         raise HTTPException(
             status_code=503,
             detail={
                 "error": str(e),
                 "error_type": "ServiceUnavailable",
-                "hint": "The AI service (Ollama) is not reachable. Start it with 'ollama serve'."
+                "hint": "Try again. If it keeps happening, check the server log."
             }
         )
         
@@ -106,7 +106,7 @@ async def generate_dfa(request: Request, query: QueryRequest):
             detail={
                 "error": "Failed to connect to required services",
                 "error_type": "ConnectionError",
-                "hint": "Check that all required services (Ollama) are running and accessible."
+                "hint": "Try again. If it keeps happening, check the server log."
             }
         )
         

@@ -61,7 +61,7 @@ def get_system(request: Request) -> DFAGeneratorSystem:
             detail={
                 "error": "System not initialized",
                 "error_type": "ServiceUnavailable",
-                "hint": f"Check that Ollama is running. Init error: {error_msg}"
+                "hint": f"The server did not start properly. Init error: {error_msg}"
             }
         )
     return request.app.state.system
@@ -101,7 +101,7 @@ def design(system: DFAGeneratorSystem, prompt: str, request_id: str = "export"):
             detail={
                 "error": str(e),
                 "error_type": "ServiceUnavailable",
-                "hint": "Ensure Ollama is running with 'ollama serve'"
+                "hint": "Try again. If it keeps happening, check the server log."
             }
         )
     except ValueError as e:
