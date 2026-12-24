@@ -77,6 +77,8 @@ def get_oracle_strings(op_type: str, pattern: str, alphabet: Optional[List[str]]
             alphabet = ['a', 'b']
         else:
             alphabet = sorted(set(pattern)) if pattern else ['0', '1']
+        if len(alphabet) < 2:
+            alphabet = sorted(set(alphabet) | {'0', '1'})[:2]
 
     # An alphabet that was asked for is kept, even with one symbol: the examples are over it.
     if not alphabet:

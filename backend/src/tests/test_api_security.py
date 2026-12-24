@@ -658,7 +658,7 @@ def test_a_wrong_key_is_refused_without_reading_the_body(monkeypatch):
     assert _refusal("/reverse-engineer", [(b"x-api-key", b"wrong")]) == 401
 
 
-def test_repeated_wrong_keys_are_slowed_down_and_the_right_key_still_works(monkeypatch):
+def test_repeated_wrong_keys_get_429_and_the_right_key_still_works(monkeypatch):
     api.limiter.reset()
     monkeypatch.setattr(security, "API_KEY", "right-key")
     client = TestClient(api.app)
@@ -677,6 +677,27 @@ def test_requests_that_are_rejected_still_count_against_the_caller(monkeypatch):
     refused = client.post("/generate", json={})
     assert refused.status_code == 429 and refused.headers["retry-after"] == "60"
     assert client.get("/health").status_code == 200  # reading is not counted
+    api.limiter.reset()
+
+
+def test_a_flood_of_wrong_keys_does_not_use_up_the_right_callers_allowance(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", "right-key")
+    monkeypatch.setattr(security, "ALL_POSTS", parse_limit("3/minute"))
+    client = TestClient(api.app)
+    for _ in range(10):
+        client.post("/generate", json={}, headers={"X-API-Key": "no"})
+    assert client.post("/generate", json={}, headers={"X-API-Key": "right-key"}).status_code == 422
+    api.limiter.reset()
+
+
+def test_a_caller_within_each_addresss_own_limit_is_not_stopped(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", None)
+    client = TestClient(api.app)
+    others = [client.post("/machines/regex/to-nfa", json={"regex": "a"}).status_code for _ in range(100)]
+    marks = [client.post("/teaching/mark", json={}).status_code for _ in range(600)]
+    assert 429 not in others + marks
     api.limiter.reset()
 
 

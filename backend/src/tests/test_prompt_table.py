@@ -301,7 +301,10 @@ def test_request_that_cannot_be_answered_is_refused(prompt):
     ("odd-length strings containing 00", lambda s: len(s) % 2 == 1 and "00" in s),
     ("strings of even length with no 11", lambda s: len(s) % 2 == 0 and "11" not in s),
     ("zeros appear an even number of times", lambda s: zeros(s) % 2 == 0),
-    ("starts with 1 and 1 appears an odd number of times", lambda s: s.startswith("1") and ones(s) % 2 == 1),
+    ("even length and 1 appears an odd number of times", lambda s: len(s) % 2 == 0 and ones(s) % 2 == 1),
+    ("0 appears an even number of times and 1 appears an odd number of times",
+     lambda s: zeros(s) % 2 == 0 and ones(s) % 2 == 1),
+    ("only strings not containing 1s", lambda s: "1" not in s),
     ("only those without 00", lambda s: "00" not in s),
     ("accepts only even length", lambda s: len(s) % 2 == 0),
 ])
@@ -323,6 +326,19 @@ def test_clear_sentence_is_answered(architect, prompt, predicate):
     "non-empty strings of 1s",
     "1 does not appear an even number of times",
     "0 and 1 appear an even number of times",
+    "starts with 1 and 1 appears an odd number of times",
+    "strings with 0s and 1s appear an even number of times",
+    "strings with both 0 and 1 appear an even number of times",
+    "strings with 0s or 1s appear an even number of times",
+    "strings containing a or b appear an odd number of times",
+    "strings that contain 0 and 1 appear an even number of times",
+    "binary strings with 0s and 1s appear an even number of times",
+    "even numbers and multiples of 3",
+    "odd numbers and multiples of 3",
+    "numbers divisible by 2 and multiples of 3",
+    "ternary multiples of 2 and multiples of 3",
+    "hexadecimal multiples of 2 and multiples of 3",
+    "multiples of 3 and even numbers",
 ])
 def test_a_sentence_with_two_readings_is_refused(prompt):
     with pytest.raises(PromptError):

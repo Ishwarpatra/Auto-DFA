@@ -245,7 +245,7 @@ _ONLY_LIMITS_THE_SET = (
     r"(?:(?:and|or) (?:starts?|starting|begins?|beginning|ends?|ending) )?(?:with|in)\b"
 )
 # "only strings with 0s" may mean strings made of nothing but 0s
-_WITH_A_BARE_PLURAL = r"\b(?:with|containing|has|have|having) (?:zeroe?s|ones|(?:[0-9a-z]|\u00a7\d+\u00a7)'?s)(?=$| and\b| or\b)"
+_WITH_A_BARE_PLURAL = r"\b(?:with|(?<!not )containing|has|have|having) (?:zeroe?s|ones|(?:[0-9a-z]|\u00a7\d+\u00a7)'?s)(?=$| and\b| or\b)"
 _AMBIGUOUS_ONLY = ("\"only\" here may mean that every symbol is the one named. For that, say what must not appear, "
                    "for example \"does not contain 0\". To limit which strings are accepted, say "
                    "\"only strings that ...\".")
@@ -304,6 +304,7 @@ class Atom:
     own_subject: bool = False      # it names strings of its own: "or strings with ..."
     leading_not: bool = False      # it was negated by a "not" or "never" in front
     never: bool = False            # ... and the word was "never"
+    appears: bool = False          # worded "1s appear ...", with the symbol as the subject
 
 
 # "is" is a word, never the plural of the letter i.
@@ -491,7 +492,7 @@ class _Clause:
             (rf"{_HAVE}(?:an? )?{parity} (?:number|count|amount|quantity) of {_SYM}",
              lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
             (rf"{_SYM} (?:appears?|occurs?) (?:an? )?{parity} number of times",
-             lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
+             lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"), appears=True)),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {parity}",
              lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_MULTIPLE} {_N}",
@@ -606,7 +607,7 @@ class _Clause:
                     break
                 atom.negated = atom.explicit_not = negated
                 atom.leading_not = bool(prefix)
-                atom.never = bool(prefix) and prefix[0].lower().startswith("never")
+                atom.never = prefix is not None and prefix[0].lower().startswith("never")
                 verb = re.match(rf"{_CONTAINS_VERB}\b", text, re.I)
                 atom.verb = verb[0].lower() if verb else "no" if no_after_verb or without else ""
                 atom.form = _form(text)
@@ -722,8 +723,13 @@ def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
     if operator == "AND" and any(re.match(_OWN_SUBJECT, t, re.I) and not re.match(_SAME_STRING, t, re.I)
                                  for t in texts[1:]):
         _fail(_TWO_SETS)
-    if operator == "AND" and len(texts) > 1 and all(re.match(_MULTIPLES_NOUN, t, re.I) for t in texts[:2]):
+    if (operator == "AND" and re.match(_NUMBER_SET, texts[0], re.I)
+            and any(re.match(_MULTIPLES_NOUN, t, re.I) for t in texts[1:])):
         _fail(_TWO_SETS)
+    # "with 0s and 1s appear an even number of times": the verb may belong to both symbols
+    if any(atom.appears and re.search(_ENDS_IN_A_SYMBOL, before, re.I) for before, atom in zip(texts, atoms[1:])):
+        _fail("It is not clear which symbols this is about. Write each condition out, for example "
+              "\"number of 0s is even and number of 1s is even\".")
     _check_follow_ons(atoms, operator)
 
     negated_text = None
@@ -769,7 +775,11 @@ _NEW_STRINGS = (r"(?:(?:the|a|an|only|just|then|all|every|any|each|other) )*"
 # "those with 00", "any with 00": a determiner and no noun
 _WITHOUT_NOUN = r"(?:(?:all|those|any|every|each) )+(?:not )?with\b"
 # "multiples of 2 and multiples of 3" lists two sets of numbers as much as it asks for both
-_MULTIPLES_NOUN = r"(?:(?:all|the|binary|decimal) )*multiples of\b"
+_BASES = r"(?:(?:all|the|only|binary|ternary|decimal|hexadecimal|hex) )*"
+_MULTIPLES_NOUN = rf"{_BASES}multiples of\b"
+# a first condition that names a set of numbers without "that are"
+_NUMBER_SET = rf"{_BASES}(?:(?:even|odd) (?:(?:binary|decimal) )?numbers?|multiples of|numbers? divisible by)\b"
+_ENDS_IN_A_SYMBOL = r"(?:^| )(?:\u00a7\d+\u00a7|[0-9]+|[abc]+|[a-z]|zeroe?|one)(?:'?s)?$"
 _NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
                 r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
 _QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",

@@ -5,7 +5,7 @@ Analyst Retraining Script - Failure Bank Operationalization
 This script processes the failure bank (failed_prompts_bank.csv) and generates
 actionable outputs for improving the AnalystAgent:
 
-1. ORACLE_FAIL (Logic Errors) -> Few-shot examples for system prompt
+1. ORACLE_FAIL (Logic Errors) -> Examples of sentences read wrongly
 2. ERROR (Crashes) -> Bug reports for debugging
 
 Usage:
@@ -14,7 +14,7 @@ Usage:
 Workflow:
     1. Run batch_verify.py with --save-failures to collect failures
     2. Run this script to generate training examples
-    3. Paste examples into AnalystAgent's system prompt
+    3. Add each as a case in src/tests/test_prompt_table.py and fix src/core/prompt_parser.py
     4. Re-run QA pipeline to verify improvement
 """
 
@@ -216,7 +216,7 @@ Examples:
 Workflow:
   1. Run batch_verify.py with --save-failures to collect failures
   2. Run this script to generate training examples
-  3. Copy examples into AnalystAgent's system prompt
+  3. Add each as a case in src/tests/test_prompt_table.py and fix src/core/prompt_parser.py
   4. Re-run QA pipeline to verify improvement
 
 Output:
@@ -275,7 +275,7 @@ Output:
         
         # Print copy-paste ready section
         print("\n" + "=" * 60)
-        print("  COPY-PASTE INTO AnalystAgent SYSTEM PROMPT:")
+        print("  SENTENCES READ WRONGLY:")
         print("=" * 60)
         print()
         print(generate_system_prompt_section(examples, max_examples=args.max_examples))

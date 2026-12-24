@@ -65,9 +65,13 @@ async def verify_api_key(api_key: Optional[str] = Security(api_key_header)):
 
 
 # --- Checks made before the body is read ---
-# Far above what the limit of any one address allows, so only a flood reaches it.
-# It counts what those limits never see: requests refused before the address runs.
-ALL_POSTS = parse("600/minute")
+# More than all the per-address limits of the addresses that take a body, added up
+# (about 1100 a minute), so a caller who keeps to those never meets it. It counts
+# what they never see: requests refused before the address runs.
+ALL_POSTS = parse("1800/minute")
+# Wrong keys are counted apart, and the right key is still accepted: callers can
+# share one network address, and one of them must not be able to lock out the rest.
+# So this does not stop key guessing; a long random key does.
 BAD_KEYS = parse("30/minute")
 
 
@@ -89,12 +93,12 @@ class EarlyRefusalMiddleware:
 
         request = Request(scope)  # the headers only
         address = client_address(request)
-        if limiter.enabled and not limiter.limiter.hit(ALL_POSTS, "all-posts", address):
-            return await self._too_many()(scope, receive, send)
         if not _key_is_right(request.headers.get("x-api-key")):
             if limiter.enabled and not limiter.limiter.hit(BAD_KEYS, "bad-key", address):
                 return await self._too_many()(scope, receive, send)
             return await JSONResponse({"detail": _BAD_KEY}, status_code=401)(scope, receive, send)
+        if limiter.enabled and not limiter.limiter.hit(ALL_POSTS, "all-posts", address):
+            return await self._too_many()(scope, receive, send)
         await self.app(scope, receive, send)
 
     @staticmethod
