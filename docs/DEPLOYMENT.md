@@ -30,8 +30,11 @@ curl http://localhost:8000/health
 | `AUTO_DFA_MODEL` | `qwen2.5-coder:1.5b` | Ollama model name |
 | `AUTO_DFA_MAX_PRODUCT_STATES` | `2000` | Max product DFA states (safety limit) |
 | `OLLAMA_URL` | `http://localhost:11434/api/generate` | Ollama API endpoint |
-| `GEMINI_API_KEY` | *(unset)* | Google Gemini API key for image-to-DFA vision pipeline |
-| `OPENROUTER_API_KEY` | *(unset)* | OpenRouter API key (fallback vision provider) |
+| `OLLAMA_VISION_MODEL` | *(unset)* | Image upload: a local model that reads pictures (uses the server in `OLLAMA_URL`). When set, no cloud reader is used |
+| `GEMINI_API_KEY` | *(unset)* | Image upload through Google Gemini; needs `GEMINI_VISION_MODEL` too |
+| `GEMINI_VISION_MODEL` | *(unset)* | Gemini model name(s), comma-separated |
+| `OPENROUTER_API_KEY` | *(unset)* | Image upload through OpenRouter; needs `OPENROUTER_VISION_MODEL` too |
+| `OPENROUTER_VISION_MODEL` | *(unset)* | OpenRouter model name(s); a paid model costs money |
 | `API_HOST` | `0.0.0.0` | API bind address |
 | `API_PORT` | `8000` | API port |
 | `API_KEY` | *(unset = auth disabled)* | Set to enable API key authentication |
@@ -57,6 +60,7 @@ curl http://localhost:8000/health
 3. **Rate limiting** is enabled by default:
    - `/generate`: 10 requests/minute per IP
    - `/reverse-engineer`: 10 requests/minute per IP
+   - `/reverse-engineer/confirm`: 30 requests/minute per IP
    - `/health`: 60 requests/minute per IP
 
 4. **Input sanitization** is enforced:
@@ -139,4 +143,5 @@ volumes:
   uvicorn api:app --workers 4 --host 0.0.0.0 --port 8000
   ```
 - The frontend is compiled into static assets served via Nginx.
-- For higher inference throughput, run Ollama on GPU hardware or configure Gemini API keys for cloud acceleration.
+- For higher inference throughput, run Ollama on GPU hardware.
+- Image upload is experimental and its accuracy is unmeasured (README, "Image upload"). With Docker, a local model runs on the host: on Linux, Ollama must listen on an address the containers can reach.
