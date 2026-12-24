@@ -4,6 +4,7 @@
   "order_confirmed": false,
   "reviewed": false,
   "order_note": "The unit order of this syllabus is not confirmed. Topics are listed in the broad order common to all the lists read: finite automata, then grammars and pushdown automata, then Turing machines and undecidability. The order inside each of these three parts is this app's own.",
+  "note": "The list read is for the B.Tech CSIT branch only, going by the source file's name.",
   "versions": [
     {
       "id": "r22",

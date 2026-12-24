@@ -22,7 +22,7 @@ list differ.
 - `dfa-14` Then ask what the machine must remember about the symbols it has already read.
 - `dfa-15` Make one state for each thing worth remembering, and write down what each state means.
 - `dfa-16` For each state and symbol, ask: I know this, I have just read that, so what do I know now?
-- `dfa-17` Here the machine must remember whether 01 has appeared, and if it has not, whether the last symbol was 0.
+- `dfa-17` Here the machine must remember whether 10 has appeared, and if it has not, whether the last symbol was 1.
 - `dfa-18` A trap state, also called a dead state, is a non-accepting state whose arrows all lead back to itself.
 - `dfa-19` Once a DFA has entered a trap state it cannot accept, whatever it reads next.
 - `dfa-20` In the next example, a string whose first symbol is 0, or whose second symbol is 1, can never begin with 10 however it goes on, so the machine needs a trap state.
@@ -30,7 +30,7 @@ list differ.
 - `dfa-22` It can still remember whether a count is even or odd, because that takes only two values.
 - `dfa-23` Try the machine on strings inside the language and outside it, including the empty string.
 - `dfa-24` Passing some tests does not prove a machine right, so the exercises here compare your machine with a correct one on strings of every length.
-- `dfa-25` The machine above accepts the strings of 0s and 1s that end with 1.
+- `dfa-25` The machine above accepts the strings of 0s and 1s that end with 10.
 
 ## Minimisation lesson
 
@@ -81,6 +81,8 @@ list differ.
 - `syl-01` Each university's topic list in `syllabi/` was transcribed from the table in RESEARCH.md, which was made from the linked documents. A topic left out is one the list read does not name; a teacher may still cover it.
 - `syl-02` No university's unit order is confirmed.
 - `syl-03` The broad order (finite automata, then grammars and pushdown automata, then Turing machines and undecidability) is common to all the lists read.
-- `syl-04` The KIIT 2026 syllabus drops Moore and Mealy machines, Arden's theorem, Myhill-Nerode, decision properties and the Chomsky hierarchy, and adds state elimination and CYK.
+- `syl-04` The KIIT 2026 syllabus drops Moore and Mealy machines, Arden's theorem, Myhill-Nerode and decision properties, and adds state elimination and CYK.
 - `syl-05` Which KIIT version applies to students admitted in 2024 and 2025 is not confirmed.
 - `syl-06` Decision properties, state elimination and CYK were compared for KIIT only.
+- `syl-07` The KIIT 2026 unit list does not name the Chomsky hierarchy.
+- `syl-08` Some lists were read from one branch's syllabus; each university's file says which branch, or that it is not recorded.

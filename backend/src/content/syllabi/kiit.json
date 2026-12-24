@@ -4,7 +4,7 @@
   "order_confirmed": false,
   "reviewed": false,
   "order_note": "The unit order of this syllabus is not confirmed. Topics are listed in the broad order common to all the lists read: finite automata, then grammars and pushdown automata, then Turing machines and undecidability. The order inside each of these three parts is this app's own.",
-  "note": "Topics of both syllabus versions are listed, each marked with the versions that name it. Which version applies to students admitted in 2024 and 2025 is not confirmed.",
+  "note": "Topics of both syllabus versions are listed, each marked with the versions that name it. Which version applies to students admitted in 2024 and 2025 is not confirmed. Which branches the two documents cover was not checked.",
   "versions": [
     {
       "id": "2022",

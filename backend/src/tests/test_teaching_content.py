@@ -218,14 +218,14 @@ def test_every_lesson_machine_and_string_runs(identifier, level):
 def test_what_the_lessons_say_about_their_examples():
     dfa_blocks = content.lesson("dfa-basics")["blocks"]
     shown = [b for b in dfa_blocks if "example" in b]
-    predicates = [lambda w: "01" in w, lambda w: w.startswith("10"), lambda w: w.count("1") % 2 == 0]
+    predicates = [lambda w: "10" in w, lambda w: w.startswith("10"), lambda w: w.count("0") % 2 == 1]
     for block, rule in zip(shown, predicates):
         machine = DFA(**block["dfa"])
         assert all(run(machine, w) == rule(w) for w in words("01", 8))
     # dfa-20: these can never begin with 10, and the second example has a trap state for them
     assert any("cannot change that" in s["meaning"] for s in shown[1]["explanation"]["states"])
     last = next(b for b in dfa_blocks if "machine" in b)
-    assert all(run(DFA(**last["machine"]), w) == w.endswith("1") for w in words("01", 8))  # dfa-25
+    assert all(run(DFA(**last["machine"]), w) == w.endswith("10") for w in words("01", 8))  # dfa-25
 
     first, second = [b for b in content.lesson("minimisation-basics")["blocks"] if "minimise" in b]
     divisible = DFA(**first["minimise"])
@@ -315,3 +315,32 @@ def test_counterexamples_are_shortest_according_to_an_independent_walk():
     for identifier in RULES:
         expected = content.reference(EXERCISES[identifier])
         assert counterexample(smallest_answer(identifier), [expected]) is None
+
+
+def test_no_lesson_machine_answers_an_exercise():
+    answers = {i: content.reference(dict(e)) for i, e in EXERCISES.items()}
+    for lesson in content.lessons():
+        for block in content.lesson(lesson["id"])["blocks"]:
+            shown = block.get("dfa") or block.get("minimise") or block.get("machine")
+            if not shown:
+                continue
+            for identifier, expected in answers.items():
+                if set(expected.alphabet) == set(shown["alphabet"]):
+                    assert find_difference(expected, DFA(**shown)) is not None, (lesson["id"], identifier)
+
+
+# The branch named by each source document, or that none is recorded.
+BRANCH_NOTES = {"anna": "Cyber Security", "jntuh": "CSIT", "aktu": "CSE", "vtu": "Business Systems",
+                "bput": "not recorded", "mumbai": "not recorded", "kiit": "not checked"}
+
+
+@pytest.mark.parametrize("identifier", sorted(BRANCH_NOTES))
+def test_each_syllabus_says_which_branch_was_read(identifier):
+    assert BRANCH_NOTES[identifier] in content.syllabus(identifier).get("note", "")
+
+
+def test_the_2026_claim_says_no_more_than_the_source():
+    listed = claims()
+    # RESEARCH.md lists what was dropped; Chomsky is only missing from its table.
+    assert "Chomsky" not in listed["syl-04"]
+    assert "does not name the Chomsky hierarchy" in listed["syl-07"]

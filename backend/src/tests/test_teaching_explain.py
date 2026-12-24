@@ -333,3 +333,32 @@ def test_a_kind_without_a_tracker_is_refused():
         tracker_for(atom("UNKNOWN"), ["0", "1"])
     with pytest.raises(ValueError):
         describe(atom("UNKNOWN"))
+
+
+@pytest.mark.parametrize("prompt", ["ends with 01 or divisible by 2", "contains 0110 or even number of 1s"])
+def test_an_arrow_reason_is_a_sentence_even_when_the_meaning_is_only_examples(prompt, monkeypatch):
+    monkeypatch.setattr(explain_module, "MAX_MEANING", 100)
+    spec = parse_prompt(prompt)
+    result = explain(spec, build(spec))
+    by_examples = {s["id"] for s in result["states"] if s["kind"] == "examples"}
+    assert by_examples
+    for arrow in result["arrows"]:
+        assert "Now: Reached by" not in arrow["reason"] and "Reached by" not in arrow["reason"]
+        if arrow["to"] in by_examples and arrow["from"] != arrow["to"]:
+            assert arrow["reason"].startswith(f"There is no short description of {arrow['to']}; ")
+            assert "strings that reach it include" in arrow["reason"]
+
+
+@pytest.mark.parametrize("prompt,expected", [
+    ("exactly 3 a's", ['Exactly 3 "a"s read.', 'More than 3 "a"s read.']),
+    ("length at least 2 and at most 4", ["Exactly 2 symbols read.", "More than 4 symbols read."]),
+])
+def test_two_bounds_on_one_count_are_said_once(prompt, expected):
+    spec = parse_prompt(prompt)
+    result = explain(spec, build(spec), "exam")
+    meanings = [s["meaning"].replace(" Nothing read from here can make the string accepted.", "")
+                for s in result["states"]]
+    assert set(expected) <= set(meanings)
+    assert all(meaning.count(" read.") == 1 for meaning in meanings), meanings
+    assert result["remember"].count("counting no further than") == 1
+    assert result["argument"]

@@ -60,8 +60,6 @@ def explain(spec: LogicSpec, dfa: DFA, level: str = "beginner") -> Dict[str, Any
     order, words_to = _walk(dfa, symbols)
     order += [state for state in dfa.states if state not in order]
     states = _meanings(dfa, tracker, symbols, order, facts_of, words_to)
-    meaning_of = {state["id"]: state["meaning"] for state in states}
-
     accept = set(dfa.accept_states)
     shortest = sorted(((word, state) for state in words_to for word in words_to[state]),
                       key=lambda pair: (len(pair[0]), pair[0]))
@@ -70,11 +68,11 @@ def explain(spec: LogicSpec, dfa: DFA, level: str = "beginner") -> Dict[str, Any
         "level": level,
         "language": language,
         "reading": f"The app read the request as: {language} Check that this is what you meant.",
-        "remember": tracker.remember,
+        "remember": " ".join(tracker.remember),
         "accepted_examples": [word for word, state in shortest if state in accept][:EXAMPLES],
         "rejected_examples": [word for word, state in shortest if state not in accept][:EXAMPLES],
         "states": states,
-        "arrows": _arrows(dfa, tracker, symbols, order, facts_of, meaning_of),
+        "arrows": _arrows(dfa, tracker, symbols, order, facts_of, states),
         "walks": _walks(dfa, symbols),
         "mistake": _mistake(dfa, symbols, order),
         "your_turn": _your_turn(dfa, symbols, order),
@@ -182,7 +180,17 @@ def _joined(state: str, said: Dict[str, List[Tuple[str, ...]]]) -> Tuple[str, in
     return f"One of these holds: {listed}", len(facts)
 
 
-def _arrows(dfa, tracker, symbols, order, facts_of, meaning_of) -> List[Dict[str, str]]:
+def _now(state: Dict[str, Any]) -> str:
+    """What is true after an arrow into this state, as the reason for that arrow."""
+    if state["kind"] != "examples":
+        return f"Now: {state['meaning']}"
+    listed = ", ".join(show(word) for word in state["examples"])
+    note = next((f" {note}" for note in (_DEAD, _ALWAYS) if state["meaning"].startswith(note)), "")
+    return f"There is no short description of {state['id']}; strings that reach it include {listed}.{note}"
+
+
+def _arrows(dfa, tracker, symbols, order, facts_of, states) -> List[Dict[str, str]]:
+    entry_of = {state["id"]: state for state in states}
     arrows = []
     for state in order:
         for symbol in symbols:
@@ -197,7 +205,7 @@ def _arrows(dfa, tracker, symbols, order, facts_of, meaning_of) -> List[Dict[str
             elif target == state:
                 reason = "What the machine remembers does not change."
             else:
-                reason = f"Now: {meaning_of[target]}"
+                reason = _now(entry_of[target])
             arrows.append({"from": state, "symbol": symbol, "to": target, "reason": reason})
     return arrows
 

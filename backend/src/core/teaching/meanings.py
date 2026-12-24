@@ -6,7 +6,7 @@ sharing nothing with the DFA builders, whose states are facts about the string
 read so far. explain.py runs it beside a finished DFA to find which facts are
 true in each DFA state.
 """
-from typing import Any, Callable, Dict, Hashable, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Hashable, Iterable, List, NamedTuple, Optional, Tuple
 
 from ..models import LogicSpec
 from ..validator import DeterministicValidator
@@ -24,7 +24,31 @@ class Tracker(NamedTuple):
     accepts: Callable[[Any], bool]
     facts: Callable[[Any], Sentences]               # each true of every string that reaches the state
     reason: Callable[[Any, str, Any], Optional[str]]  # why reading a symbol leads there
-    remember: str
+    remember: Sentences
+
+
+class _Count(str):
+    """A sentence giving a number, or a lower bound for it, about one count."""
+    what: str
+    low: int
+    exact: bool
+
+    def __new__(cls, text: str, what: str, low: int, exact: bool = False) -> "_Count":
+        sentence = super().__new__(cls, text)
+        sentence.what, sentence.low, sentence.exact = what, low, exact
+        return sentence
+
+
+def _tightest(sentences: Iterable[str]) -> Sentences:
+    """Each sentence once, and of several about one count only the one that says most."""
+    listed = list(sentences)
+    best: Dict[str, _Count] = {}
+    for sentence in listed:
+        if isinstance(sentence, _Count):
+            known = best.get(sentence.what)
+            if known is None or (sentence.exact, sentence.low) > (known.exact, known.low):
+                best[sentence.what] = sentence
+    return tuple(dict.fromkeys(s for s in listed if not isinstance(s, _Count) or s == best[s.what]))
 
 
 def show(word: str) -> str:
@@ -87,7 +111,7 @@ def _contains(pattern: str, wanted: bool) -> Tracker:
         return f"The ending {start} can still be the start of {shown}."
 
     return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
-                   f"Whether {shown} has appeared, and if not, how much of it the string read ends with.")
+                   (f"Whether {shown} has appeared, and if not, how much of it the string read ends with.",))
 
 
 def _ends_with(pattern: str, wanted: bool) -> Tracker:
@@ -116,7 +140,7 @@ def _ends_with(pattern: str, wanted: bool) -> Tracker:
         return f"The string read now ends with {show(pattern[:after])}, which may be the start of {shown}."
 
     return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
-                   f"How much of {shown} the string read ends with.")
+                   (f"How much of {shown} the string read ends with.",))
 
 
 def _starts_with(pattern: str, wanted: bool) -> Tracker:
@@ -149,7 +173,7 @@ def _starts_with(pattern: str, wanted: bool) -> Tracker:
         return f'"{symbol}" is the next symbol of {shown}.'
 
     return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
-                   f"Whether the string still matches the beginning {shown}.")
+                   (f"Whether the string still matches the beginning {shown}.",))
 
 
 def _counter(cap: int, symbol: Optional[str], accepts: Callable[[int], bool], at_cap: str) -> Tracker:
@@ -157,8 +181,12 @@ def _counter(cap: int, symbol: Optional[str], accepts: Callable[[int], bool], at
     def step(state, read):
         return min(state + 1, cap) if symbol in (None, read) else state
 
+    what = "symbols" if symbol is None else f'"{symbol}"s'
+
     def fact(state):
-        return at_cap if state == cap else f"Exactly {_count(state, symbol)} read."
+        if state == cap:
+            return _Count(at_cap, what, cap)
+        return _Count(f"Exactly {_count(state, symbol)} read.", what, state, exact=True)
 
     def reason(before, read, after):
         if symbol is not None and read != symbol:
@@ -167,9 +195,8 @@ def _counter(cap: int, symbol: Optional[str], accepts: Callable[[int], bool], at
             return "The count is already past what matters, so it does not change."
         return "One more symbol has been read." if symbol is None else f'One more "{symbol}" has been read.'
 
-    what = "symbols" if symbol is None else f'"{symbol}"s'
-    return Tracker(0, step, accepts, lambda s: (fact(s),), reason,
-                   f"How many {what} have been read, counting no further than {cap}.")
+    remember = _Count(f"How many {what} have been read, counting no further than {cap}.", f"counting {what}", cap)
+    return Tracker(0, step, accepts, lambda s: (fact(s),), reason, (remember,))
 
 
 def _modulo(k: int, r: int, symbol: Optional[str]) -> Tracker:
@@ -191,7 +218,7 @@ def _modulo(k: int, r: int, symbol: Optional[str]) -> Tracker:
 
     remember = (f"Whether the number of {what} read is even or odd." if k == 2
                 else f"The remainder of the number of {what} read when divided by {k}.")
-    return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason, remember)
+    return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason, (remember,))
 
 
 def _value(alphabet: List[str], k: int, wanted: bool) -> Tracker:
@@ -210,7 +237,7 @@ def _value(alphabet: List[str], k: int, wanted: bool) -> Tracker:
                 f"so the remainder goes from {before} to {after}.")
 
     return Tracker(0, step, lambda s: (s == 0) == wanted, lambda s: (fact(s),), reason,
-                   f"The remainder of the number read so far when divided by {k}.")
+                   (f"The remainder of the number read so far when divided by {k}.",))
 
 
 def _product(wanted_even: bool) -> Tracker:
@@ -226,7 +253,7 @@ def _product(wanted_even: bool) -> Tracker:
         return f'"{symbol}" is odd, so whether the product is even does not change.'
 
     return Tracker(False, step, lambda s: s == wanted_even, lambda s: (fact(s),), reason,
-                   "Whether an even digit has been read.")
+                   ("Whether an even digit has been read.",))
 
 
 def _combined(kind: str, parts: List[Tracker]) -> Tracker:
@@ -243,9 +270,9 @@ def _combined(kind: str, parts: List[Tracker]) -> Tracker:
         tuple(part.start for part in parts),
         lambda state, symbol: tuple(part.step(s, symbol) for part, s in zip(parts, state)),
         accepts,
-        lambda state: tuple(dict.fromkeys(f for part, s in zip(parts, state) for f in part.facts(s))),
+        lambda state: _tightest(f for part, s in zip(parts, state) for f in part.facts(s)),
         lambda before, symbol, after: None,
-        " ".join(dict.fromkeys(part.remember for part in parts)),
+        _tightest(sentence for part in parts for sentence in part.remember),
     )
 
 

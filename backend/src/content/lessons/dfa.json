@@ -51,10 +51,10 @@
         ]
       },
       {
-        "heading": "Worked example: strings that contain 01"
+        "heading": "Worked example: strings that contain 10"
       },
       {
-        "text": "Here the machine must remember whether 01 has appeared, and if it has not, whether the last symbol was 0.",
+        "text": "Here the machine must remember whether 10 has appeared, and if it has not, whether the last symbol was 1.",
         "claims": [
           "dfa-17"
         ]
@@ -62,7 +62,7 @@
       {
         "example": {
           "logic_type": "CONTAINS",
-          "target": "01",
+          "target": "10",
           "alphabet": [
             "0",
             "1"
@@ -102,8 +102,8 @@
       },
       {
         "example": {
-          "logic_type": "EVEN_COUNT",
-          "target": "1",
+          "logic_type": "ODD_COUNT",
+          "target": "0",
           "alphabet": [
             "0",
             "1"
@@ -124,7 +124,8 @@
         "machine": {
           "states": [
             "q0",
-            "q1"
+            "q1",
+            "q2"
           ],
           "alphabet": [
             "0",
@@ -132,7 +133,7 @@
           ],
           "start_state": "q0",
           "accept_states": [
-            "q1"
+            "q2"
           ],
           "transitions": {
             "q0": {
@@ -140,6 +141,10 @@
               "1": "q1"
             },
             "q1": {
+              "0": "q2",
+              "1": "q1"
+            },
+            "q2": {
               "0": "q0",
               "1": "q1"
             }
@@ -147,11 +152,11 @@
         },
         "strings": [
           {
-            "word": "1",
+            "word": "10",
             "accepted": true
           },
           {
-            "word": "0101",
+            "word": "0110",
             "accepted": true
           },
           {
@@ -159,13 +164,17 @@
             "accepted": false
           },
           {
-            "word": "10",
+            "word": "1",
+            "accepted": false
+          },
+          {
+            "word": "101",
             "accepted": false
           }
         ]
       },
       {
-        "text": "The machine above accepts the strings of 0s and 1s that end with 1.",
+        "text": "The machine above accepts the strings of 0s and 1s that end with 10.",
         "claims": [
           "dfa-25"
         ]
