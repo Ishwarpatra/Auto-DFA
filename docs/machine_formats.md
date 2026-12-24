@@ -92,6 +92,22 @@ Request: `{"nfa": <NFA>}`.
   `closure` adds the epsilon moves, and `to` is the DFA state for that set (`new` if seen for the first time).
 - For a large NFA `steps` is `null` and `steps_note` says so. `dfa` and `subsets` are still complete.
 
+### `nfa/minimise`
+
+Request: `{"nfa": <NFA>}`. The answer is an NFA with the fewest possible states for the same language,
+counting NFAs with one start state and no epsilon moves. It is often smaller than the smallest DFA.
+
+```json
+{"nfa": <NFA>, "states": 4, "dfa_states": 8, "checked": {"every_word": true},
+ "note": "No NFA with fewer states, one start state and no epsilon moves accepts this language. Other NFAs of this size may exist."}
+```
+
+- `dfa_states`: the size of the smallest DFA, dead state included.
+- `checked`: the two machines were walked together, so they agree on words of every length.
+- The search grows exponentially, so it is for small languages: more than 12 states in the smallest DFA
+  (not counting the dead one) is refused, and so is a search that would take too long. In trials every
+  language with up to 6 such states was answered at once; from 7 upwards a few were refused.
+
 ## Regular expressions
 
 ### `regex/to-nfa`
