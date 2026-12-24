@@ -5,7 +5,10 @@ import { requestError } from "../api/errors";
 import { explainPrompt } from "../api/teaching";
 import Canvas from "../components/Canvas";
 import ErrorBoundary from "../components/ErrorBoundary";
+import KindPicker from "../components/KindPicker";
 import PromptPanel from "../components/PromptPanel";
+import TopNav from "../components/TopNav";
+import { openInDraw } from "../machines/draft";
 import { sameDfa } from "../run";
 import { generatorLink } from "../route";
 
@@ -72,9 +75,13 @@ export default function GeneratorPage({ initialPrompt = "" }) {
 
   return (
     <div className="app-container">
+      <TopNav current="app">
+        {/* the sentence makes a DFA; the other kinds are drawn, starting from it */}
+        <KindPicker kind="dfa" onPick={(kind) => { if (kind !== "dfa") openInDraw(dfaData?.valid === true ? dfaData.dfa : null, kind); }} />
+      </TopNav>
+      <h1 className="visually-hidden">Type a sentence, see its machine</h1>
+      <PromptPanel prompt={prompt} loading={loading} onPromptChange={setPrompt} onGenerate={handleGenerate} />
       <div className="main-workspace">
-        <PromptPanel prompt={prompt} loading={loading} onPromptChange={setPrompt} onGenerate={handleGenerate} />
-
         {/* Main Canvas - wrapped in ErrorBoundary */}
         <ErrorBoundary>
           <Canvas data={dfaData} loading={loading} error={error} explanation={explanation} onRetryExplanation={retryExplanation} />

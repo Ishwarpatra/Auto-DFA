@@ -6,7 +6,7 @@
   /* A box of no set height still scrolls itself, so the notice stays on screen. */
   max-height: 100vh;
   max-height: 100dvh;
-  background: linear-gradient(to bottom, #12294f 0, var(--bg-primary) 360px);
+  background: var(--bg-primary);
   overflow-wrap: anywhere;
 }
 
@@ -32,7 +32,7 @@
 .layer-view h2,
 .layer-view h3,
 .layer-view h4 {
-  font-family: var(--font-pixel);
+  font-family: var(--font-title);
 }
 
 .layer-review {
@@ -58,9 +58,9 @@
 .layer-action {
   min-height: 44px;
   padding: 8px 12px;
-  border: 2px solid var(--border-strong);
-  border-radius: 2px;
-  background: var(--bg-secondary);
+  border: 2.5px solid var(--border-strong);
+  border-radius: var(--sketch-radius);
+  background-color: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
   text-align: left;
@@ -69,8 +69,7 @@
 
 .layer-tabs button[aria-pressed="true"],
 .layer-item[aria-pressed="true"] {
-  border-color: var(--accent-primary);
-  background: var(--bg-raised);
+  background-image: var(--highlight);
   font-weight: 700;
 }
 
@@ -109,10 +108,10 @@
 
 .layer-panel {
   padding: 16px;
-  border: 2px solid var(--border-color);
-  border-radius: 2px;
+  border: 2.5px solid var(--border-strong);
+  border-radius: var(--sheet-radius);
   background: var(--bg-secondary);
-  box-shadow: var(--pixel-shadow);
+  box-shadow: var(--sketch-shadow);
 }
 
 .layer-later {

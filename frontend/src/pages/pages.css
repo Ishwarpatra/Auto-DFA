@@ -6,55 +6,85 @@
 }
 
 /* ===== FRONT PAGE ===== */
-/* Surface to deep water, going down the page */
+/* Ruled paper */
 .landing {
-  background: linear-gradient(to bottom, #163a6b 0, #0e2350 420px, #081226 900px, #040a17 100%) local;
+  background: repeating-linear-gradient(transparent 0 39px, rgba(31, 95, 191, 0.13) 39px 40px) local, var(--bg-primary);
 }
 
 .landing main,
 .page-foot {
-  max-width: 1120px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding-inline: 24px;
-}
-
-.landing .top-nav {
-  max-width: 1120px;
-  margin: 0 auto;
-  border-bottom: 0;
   padding-inline: 24px;
 }
 
 .hero {
-  display: grid;
-  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 48px;
-  padding-block: 40px 72px;
+  gap: 24px;
+  padding-block: 48px 72px;
+  text-align: center;
 }
 
 .hero h1 {
-  font-family: var(--font-pixel);
-  font-size: clamp(1.9rem, 4.2vw, 3.1rem);
-  line-height: 1.15;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: clamp(4rem, 13vw, 9rem);
+  line-height: 1;
+}
+
+.hero > p {
+  font-size: 1.9rem;
+  color: var(--text-muted);
   text-wrap: balance;
 }
 
-.hero-words p {
-  margin-top: 16px;
-  max-width: 52ch;
-  font-size: 1.1rem;
-  color: var(--text-secondary);
+.doodle {
+  width: 100%;
+  max-width: 500px;
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.doodle .blue {
+  stroke: var(--accent-primary);
+}
+
+.doodle .marked {
+  fill: var(--signal-soft);
+}
+
+.doodle text {
+  fill: var(--text-primary);
+  stroke: none;
+  font: 28px var(--font-hand);
+  text-anchor: middle;
+}
+
+.hero-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 24px;
+  width: 100%;
 }
 
 .hero form {
-  margin-top: 28px;
+  flex: 1 1 420px;
+  max-width: 620px;
+  padding: 10px 18px 16px;
+  text-align: left;
 }
 
 .hero form label {
   display: block;
-  margin-bottom: 6px;
-  font-family: var(--font-pixel);
+  margin-bottom: 4px;
+  font-size: 1.2rem;
   color: var(--text-muted);
 }
 
@@ -65,42 +95,38 @@
 }
 
 .hero form input {
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   min-width: 0;
-  min-height: 52px;
-  padding: 0 14px;
-  background: var(--bg-primary);
-  border: 2px solid var(--border-strong);
-  border-radius: 2px;
-  color: var(--text-primary);
-  font: 1.05rem var(--font-pixel);
+  min-height: 48px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2.5px solid var(--border-strong);
+  font-size: 1.45rem;
 }
 
 .hero form input::placeholder {
   color: var(--text-muted);
 }
 
-.hero form button {
-  min-height: 52px;
-  padding: 0 22px;
-  background: var(--accent-primary);
-  border: 0;
-  border-radius: 2px;
-  color: #04121c;
-  font-weight: 700;
-  font-size: 1rem;
-  box-shadow: var(--pixel-shadow);
-  cursor: pointer;
+.hero-draw {
+  font-size: 1.8rem;
+  padding: 0 34px;
+  min-height: 72px;
 }
 
 .demo {
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 16px 20px;
   background: var(--bg-secondary);
-  border: 2px solid var(--border-strong);
-  box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.45);
-  padding: 14px;
+  border: 2.5px solid var(--border-strong);
+  border-radius: var(--sheet-radius);
+  box-shadow: var(--sketch-shadow);
 }
 
 .demo figcaption {
+  font-size: 1.2rem;
   color: var(--text-secondary);
 }
 
@@ -108,9 +134,7 @@
   position: relative;
   height: 260px;
   margin-block: 10px;
-  background: linear-gradient(to bottom, #12294f, #060e20);
 }
-
 
 .demo-keys {
   display: flex;
@@ -122,38 +146,36 @@
 .demo-keys button {
   min-width: 56px;
   min-height: 48px;
-  font-size: 1.15rem;
 }
 
 .demo-keys .quiet {
   margin-left: auto;
-  font-size: 0.9rem;
-  background: transparent;
+  font-size: 1rem;
 }
 
 .landing h2 {
-  font-family: var(--font-pixel);
-  font-size: clamp(1.3rem, 2.4vw, 1.75rem);
-  margin-bottom: 20px;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+  margin-bottom: 16px;
 }
 
 .sentences {
-  padding-block: 24px 72px;
+  padding-block: 72px;
 }
 
-/* A chart of the sea bed: one line for each kind, read left to right */
 .sentences dl > div {
   display: grid;
   grid-template-columns: 160px minmax(0, 1fr);
   gap: 16px;
-  padding-block: 14px;
+  padding-block: 12px;
   border-top: 2px solid var(--border-color);
 }
 
 .sentences dt {
-  font-family: var(--font-pixel);
+  font-size: 1.25rem;
   color: var(--accent-text);
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 .sentences dd {
@@ -167,6 +189,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  font-size: 1.15rem;
 }
 
 .sentences dd a {
@@ -183,7 +206,7 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 48px;
-  padding-block: 24px 72px;
+  padding-block: 0 72px;
 }
 
 .refusals > div p {
@@ -199,18 +222,18 @@
 }
 
 .refusals li {
-  padding: 16px;
+  padding: 14px 18px;
   border: 2px dashed var(--error-border);
+  border-radius: var(--sketch-radius);
   background: var(--error-bg);
 }
 
 .refusals q {
-  font-family: var(--font-pixel);
-  font-size: 1.05rem;
+  font-size: 1.3rem;
 }
 
 .refusals li p {
-  margin-top: 6px;
+  margin-top: 4px;
   color: var(--error-text);
 }
 
@@ -235,19 +258,21 @@
 }
 
 @media (max-width: 860px) {
-  .hero,
   .refusals {
     grid-template-columns: minmax(0, 1fr);
     gap: 32px;
   }
 
   .hero {
-    padding-block: 16px 48px;
+    padding-block: 24px 48px;
   }
 
-  .sentences,
-  .refusals {
-    padding-block: 16px 48px;
+  .hero > p {
+    font-size: 1.5rem;
+  }
+
+  .sentences {
+    padding-block: 48px;
   }
 
   .sentences dl > div {
@@ -260,8 +285,7 @@
   }
 
   .landing main,
-  .page-foot,
-  .landing .top-nav {
+  .page-foot {
     padding-inline: 16px;
   }
 }

@@ -13,13 +13,16 @@ export const PRINT = {
 };
 
 export const SCREEN = {
-  start: { fill: "#0e3150", stroke: "#4de3ff", text: "#e8f1ff" },
-  accept: { fill: "#3a1638", stroke: "#ff5d8f", text: "#ffffff" },
-  regular: { fill: "#152747", stroke: "#8ea3c9", text: "#e8f1ff" },
-  dead: { fill: "#2a1622", stroke: "#c2687c", text: "#ffd5de" },
-  arrow: "#a9bfe6",
-  arrowOn: "#ffd166",
-  edge: "#a9bfe6",
-  startText: "#b7c6e3",
-  label: { fill: "#0b1530", stroke: "#6d88b8", text: "#f2f7ff" },
+  // the screen's drawing has a second pencil line and is lettered by hand
+  sketch: true,
+  font: "'Patrick Hand', 'Segoe Print', 'Comic Sans MS', cursive",
+  start: { fill: "#fffdf7", stroke: "#1f5fbf", text: "#2b2b2e" },
+  accept: { fill: "#fffdf7", stroke: "#2b2b2e", text: "#2b2b2e" },
+  regular: { fill: "#fffdf7", stroke: "#2b2b2e", text: "#2b2b2e" },
+  dead: { fill: "#fdecea", stroke: "#a5322a", text: "#7a231d" },
+  arrow: "#2b2b2e",
+  arrowOn: "#1f5fbf",
+  edge: "#2b2b2e",
+  startText: "#1c559f",
+  label: { fill: "#fffdf7", stroke: "#c9c3b0", text: "#2b2b2e" },
 };

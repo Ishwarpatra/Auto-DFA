@@ -1,4 +1,4 @@
-// The three screens, chosen by the address after "#": no server setting is needed
+// The four screens, chosen by the address after "#": no server setting is needed
 // and the back button works.
 import { useSyncExternalStore } from "react";
 
@@ -17,7 +17,7 @@ const listen = (changed) => {
 
 export function parseRoute(hash) {
   const [path, query = ""] = hash.replace(/^#/, "").split("?");
-  const page = path === "/app" ? "app" : path === "/map" ? "map" : "home";
+  const page = { "/app": "app", "/draw": "draw", "/map": "map" }[path] ?? "home";
   return { page, prompt: new URLSearchParams(query).get("q") ?? "" };
 }
 
