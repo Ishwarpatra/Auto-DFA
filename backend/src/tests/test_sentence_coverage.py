@@ -220,7 +220,18 @@ def test_exception_at_the_end_is_read():
 
 
 @pytest.mark.parametrize("sentence", ["binary strings except the empty string",
-                                      "all binary strings other than the empty word"])
+                                      "all binary strings other than the empty word",
+                                      "all binary numbers except the empty string",
+                                      "binary inputs other than the empty string"])
 def test_every_string_but_the_empty_one(sentence):
     dfa = architect.design(analyst.analyze(sentence))
     assert [run(dfa, "1" * n) for n in range(3)] == [False, True, True]
+
+
+@pytest.mark.parametrize("sentence,lengths", [
+    ("binary strings of even length other than the empty string", [False, False, True, False, True]),
+    ("binary strings whose length is not equal to 3", [True, True, True, False, True]),
+])
+def test_exclusion_worded_another_way(sentence, lengths):
+    dfa = architect.design(analyst.analyze(sentence))
+    assert [run(dfa, "0" * n) for n in range(5)] == lengths

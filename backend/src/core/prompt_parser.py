@@ -201,7 +201,7 @@ def _unify_phrasing(text: str) -> str:
                 r"remainder (?:of )?(\d+) (?:(?:when|if|after) (?:(?:it is|they are|being) )?divided by"
                 r"|on (?:being )?divi(?:ded|sion) by|(?:after|upon) division by) (\d+)\b", r"mod~ \2 is \1", text)
     text = _sub(r"\b(even|odd) numbers of\b", r"\1 number of", text)
-    text = _sub(r"\blength (?:other than|not (?:equal to|is)) (?=\d)", "length is not ", text)
+    text = _sub(r"\blength (?:is )?(?:other than|not (?:equal to|is)) (?=\d)", "length is not ", text)
     text = _sub(r"\b(?:with|has|have|having) (\u00a7\d+\u00a7|[0-9a-z]+) as (?:(?:a|an|the|its) )?(prefix|suffix)\b",
                 r"with \2 \1", text)
     text = _sub(r"\b(?:with|has|have|having) ([0-9a-z]|\u00a7\d+\u00a7) as (?:(?:a|an|the|its) )?"
@@ -1279,8 +1279,14 @@ def parse_prompt(prompt: str) -> LogicSpec:
     body = _sub(rf"^((?:(?:all|the) )?(?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?numbers "
                 rf"(?:(?:that|which) (?:are )?)?{_MULTIPLE} \d+) (?=(?:that|which|with|of) )", r"\1 and ", body)
     # "... of even length except the empty string": the exception is one more condition
-    body = _sub(r"(?<! and)(?<! or)(?<!strings)(?<!words)(?<!string)(?<!word) (?=(?:except|other than) (?:for )?(?:the )?empty (?:string|word)$)",
-                " and ", body)
+    body = _sub(r"\b(?:except|other than) (?:for )?(?:the )?empty (?:string|word)$", "except the empty string", body)
+    cut = re.search(r" except the empty string$", body, re.I)
+    if cut:
+        before = body[:cut.start()]
+        only_subject = re.fullmatch(r"(?:(?:all|the) )?(?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?"
+                                    r"(?:strings?|words?|numbers?|integers?|inputs?|sequences?)", before, re.I)
+        if not only_subject and not re.search(r"(?:^| )(?:and|or)$", before, re.I):
+            body = before + " and" + body[cut.start():]
     body = _neither(body)
     _check_not_regular(body)
     if re.search(r",", body):
