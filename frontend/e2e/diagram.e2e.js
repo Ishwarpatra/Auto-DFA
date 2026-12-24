@@ -13,7 +13,6 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { build, preview } from "vite";
 import { drawingBlocker, groupEdges } from "../src/diagramLayout.js";
-import { knownBug } from "../test-support/knownBug.js";
 import { findCutOff } from "./findCutOff.js";
 import { readDrawing } from "./readDrawing.js";
 
@@ -38,16 +37,6 @@ const VIEWPORTS = {
   tablet: { width: 768, height: 1024 },
   phone: { width: 375, height: 667 },
 };
-
-// Known bugs, as [viewport, prompt]. Each gets its own expected failure.
-const COVERED_MESSAGE = "E15: the properties panel covers part of the 'too large to draw' message";
-const KNOWN = [
-  ["small laptop", "divisible by 31", COVERED_MESSAGE],
-  ["small window", "divisible by 31", COVERED_MESSAGE],
-  ["small window", "a result that failed validation",
-    "E15, also: the panel covers the reason shown when a result fails validation"],
-];
-const isKnown = (viewport, prompt) => KNOWN.some(([v, p]) => v === viewport && p === prompt);
 
 let outDir;
 let server;
@@ -146,7 +135,6 @@ for (const [viewportName, size] of Object.entries(VIEWPORTS)) {
     after(async () => { await page?.close(); });
 
     for (const [prompt, answer] of Object.entries(ANSWERS)) {
-      if (isKnown(viewportName, prompt)) continue;
       test(`nothing is cut off: ${prompt}`, { timeout: 30_000 }, async () => {
         await show(page, prompt);
         const blocker = drawingBlocker(answer);
@@ -155,15 +143,6 @@ for (const [viewportName, size] of Object.entries(VIEWPORTS)) {
         await assertAllVisible(page, `${viewportName} ${prompt}`);
       });
     }
-  });
-}
-
-for (const [viewportName, prompt, reason] of KNOWN) {
-  knownBug(`nothing is cut off at ${viewportName}: ${prompt}`, reason, async (t) => {
-    const page = await openPage(VIEWPORTS[viewportName]);
-    t.after(() => page.close());
-    await show(page, prompt);
-    assert.deepEqual(await page.evaluate(findCutOff), []);
   });
 }
 
