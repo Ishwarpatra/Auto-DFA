@@ -146,7 +146,7 @@ REFUSED = [
     # words that would otherwise be dropped
     "starts with vowel", "ends with 1 only", "contains only 1s", "contains b or only a",
     "starts with 1 or every 0", "starts with 1 followed by 0", "contains 01 at the end",
-    "all strings except 111", "second symbol is 1", "third symbol from the end is 1",
+    "all strings except 111",
     "prime number of 1s", "divisible by 3 in reverse", "multiple of 3 ones",
     "it is not the case that it contains 1", "count mod 40 is 0", "doesn't start with",
     # alphabet problems

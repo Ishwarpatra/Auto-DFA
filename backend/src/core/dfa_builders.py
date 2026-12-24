@@ -315,3 +315,79 @@ def build_product_even_dfa(alphabet: List[str]) -> Dict[str, Any]:
         transitions['q0'][sym] = 'q1' if sym in even_symbols else 'q0'
         transitions['q1'][sym] = 'q1'
     return {"states": states, "alphabet": alphabet, "start_state": "q0", "accept_states": ['q1'], "transitions": transitions}
+
+
+def build_same_ends_dfa(alphabet: List[str]) -> Dict[str, Any]:
+    """Non-empty strings whose first and last symbol are the same."""
+    states, transitions = ["q0"], {"q0": {c: f"y{i}" for i, c in enumerate(alphabet)}}
+    for i, first in enumerate(alphabet):
+        states += [f"y{i}", f"n{i}"]
+        row = {c: f"y{i}" if c == first else f"n{i}" for c in alphabet}
+        transitions[f"y{i}"], transitions[f"n{i}"] = dict(row), dict(row)
+    return {"states": states, "alphabet": alphabet, "start_state": "q0",
+            "accept_states": [f"y{i}" for i in range(len(alphabet))], "transitions": transitions}
+
+
+def build_value_mod_dfa(alphabet: List[str], k: int, r: int) -> Dict[str, Any]:
+    """Strings whose value as a number leaves remainder r when divided by k."""
+    return {**build_divisible_by_dfa(alphabet, k), "accept_states": [f"r{r}"]}
+
+
+def build_symbol_at_dfa(alphabet: List[str], n: int, symbol: str) -> Dict[str, Any]:
+    """Strings whose n-th symbol (counting from 1) is the given one."""
+    states = [f"q{i}" for i in range(n)] + ["yes", "no"]
+    transitions = {f"q{i}": {c: f"q{i + 1}" for c in alphabet} for i in range(n - 1)}
+    transitions[f"q{n - 1}"] = {c: "yes" if c == symbol else "no" for c in alphabet}
+    for end in ("yes", "no"):
+        transitions[end] = {c: end for c in alphabet}
+    return {"states": states, "alphabet": alphabet, "start_state": "q0", "accept_states": ["yes"],
+            "transitions": transitions}
+
+
+def build_symbol_at_end_dfa(alphabet: List[str], n: int, symbol: str) -> Dict[str, Any]:
+    """
+    Strings whose n-th symbol from the end is the given one. A state records which
+    of the last n symbols were that symbol, one bit each, the newest lowest.
+    """
+    size = 1 << n
+    states = [f"m{mask}" for mask in range(size)]
+    transitions = {f"m{mask}": {c: f"m{((mask << 1) | (c == symbol)) & (size - 1)}" for c in alphabet}
+                   for mask in range(size)}
+    return {"states": states, "alphabet": alphabet, "start_state": "m0",
+            "accept_states": [f"m{mask}" for mask in range(size) if mask >> (n - 1)], "transitions": transitions}
+
+
+def build_occurrences_dfa(alphabet: List[str], pattern: str, n: int, at_least: bool) -> Dict[str, Any]:
+    """
+    Strings with at least (or at most) n occurrences of the pattern, overlapping
+    ones counted. A state is (occurrences so far, how much of the pattern the
+    string now ends with).
+    """
+    def ending(text: str) -> int:
+        return next((size for size in range(min(len(text), len(pattern) - 1), 0, -1)
+                     if text.endswith(pattern[:size])), 0)
+
+    decided = n if at_least else n + 1      # from this count on the answer is settled
+
+    def step(state, symbol):
+        count, matched = state
+        if count == decided:
+            return state
+        text = pattern[:matched] + symbol
+        count += text.endswith(pattern)
+        return (count, 0) if count == decided else (count, ending(text))
+
+    start = (0, 0)
+    names, queue, transitions = {start: "s0"}, [start], {}
+    for state in queue:
+        row = {}
+        for symbol in alphabet:
+            following = step(state, symbol)
+            if following not in names:
+                names[following] = f"s{len(names)}"
+                queue.append(following)
+            row[symbol] = names[following]
+        transitions[names[state]] = row
+    accepts = [name for (count, _), name in names.items() if (count >= n if at_least else count <= n)]
+    return {"states": list(names.values()), "alphabet": alphabet, "start_state": "s0",
+            "accept_states": accepts, "transitions": transitions}

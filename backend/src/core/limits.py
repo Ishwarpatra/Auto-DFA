@@ -8,6 +8,10 @@ be shown to the user as it is.
 MAX_PROMPT_LENGTH = 500
 MAX_NUMBER = 100          # lengths, counts, divisors and moduli
 MAX_PATTERN_LENGTH = 50
+# the n-th symbol from the end needs 2^n states
+MAX_PLACE_FROM_END = 8
+# the same ceiling as for a product of conditions
+MAX_OCCURRENCE_STATES = 2000
 MAX_ALPHABET = 36
 MAX_CONDITIONS = 8
 # Combined conditions: estimated states times alphabet size. Minimizing and
@@ -53,7 +57,8 @@ def check_spec(spec) -> None:
 
 
 def _check_atom(logic_type: str, target: str) -> None:
-    if len(target) > MAX_PATTERN_LENGTH:
+    pattern = target.rpartition(":")[0] if logic_type.endswith("_OCCURRENCES") else target
+    if len(pattern) > MAX_PATTERN_LENGTH:
         raise PromptError(f"Patterns longer than {MAX_PATTERN_LENGTH} symbols are not supported.")
     if logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
         _number(target)
@@ -65,6 +70,25 @@ def _check_atom(logic_type: str, target: str) -> None:
             raise PromptError("This remainder condition is incomplete.")
         _number(parts[-2])
         _number(parts[-1], lowest=1)
+    elif logic_type == "VALUE_MOD":
+        remainder, _, divisor = target.partition(":")
+        _number(remainder)
+        _number(divisor, lowest=1)
+    elif logic_type in ("SYMBOL_AT", "SYMBOL_AT_END"):
+        place, _, symbol = target.partition(":")
+        _number(place, lowest=1)
+        if len(symbol) != 1:
+            raise PromptError("Name one symbol for this place.")
+        if logic_type == "SYMBOL_AT_END" and int(place) > MAX_PLACE_FROM_END:
+            raise PromptError(f"Only the last {MAX_PLACE_FROM_END} places from the end are supported.")
+    elif logic_type in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+        pattern, _, count = target.partition(":")
+        _number(count)
+        if not pattern:
+            raise PromptError("The pattern to count is missing.")
+        if len(pattern) * (int(count) + 1) + 1 > MAX_OCCURRENCE_STATES:
+            raise PromptError(f"Counting this pattern that often needs more than {MAX_OCCURRENCE_STATES} states. "
+                              "Use a shorter pattern or a smaller number.")
     elif logic_type in ("MIN_COUNT", "MAX_COUNT"):
         symbol, _, count = target.partition(":")
         _number(count)

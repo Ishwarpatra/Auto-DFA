@@ -221,7 +221,7 @@ def _modulo(k: int, r: int, symbol: Optional[str]) -> Tracker:
     return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason, (remember,))
 
 
-def _value(alphabet: List[str], k: int, wanted: bool) -> Tracker:
+def _value(alphabet: List[str], k: int, wanted: bool, r: int = 0) -> Tracker:
     """The string read as a number, modulo k. The empty string counts as 0."""
     base, digit = DeterministicValidator._radix(alphabet)
     named = {2: "binary", 10: "decimal"}.get(base, f"base-{base}")
@@ -236,7 +236,7 @@ def _value(alphabet: List[str], k: int, wanted: bool) -> Tracker:
         return (f'Appending "{symbol}" turns the value v into {base}v + {digit[symbol]}, '
                 f"so the remainder goes from {before} to {after}.")
 
-    return Tracker(0, step, lambda s: (s == 0) == wanted, lambda s: (fact(s),), reason,
+    return Tracker(0, step, lambda s: (s == r) == wanted, lambda s: (fact(s),), reason,
                    (f"The remainder of the number read so far when divided by {k}.",))
 
 
@@ -254,6 +254,95 @@ def _product(wanted_even: bool) -> Tracker:
 
     return Tracker(False, step, lambda s: s == wanted_even, lambda s: (fact(s),), reason,
                    ("Whether an even digit has been read.",))
+
+
+def _same_ends() -> Tracker:
+    """state: nothing read yet, or the first symbol and the latest one."""
+    def step(state, symbol):
+        return (symbol, symbol) if state is None else (state[0], symbol)
+
+    def fact(state):
+        if state is None:
+            return "Nothing has been read."
+        same = "the same" if state[0] == state[1] else "different"
+        return f'The first symbol is "{state[0]}" and the last one is {same}.'
+
+    def reason(before, symbol, after):
+        if before is None:
+            return f'"{symbol}" is the first symbol, and so far also the last.'
+        same = "matches" if symbol == after[0] else "differs from"
+        return f'The last symbol is now "{symbol}", which {same} the first.'
+
+    return Tracker(None, step, lambda s: s is not None and s[0] == s[1], lambda s: (fact(s),), reason,
+                   ("The first symbol, and whether the last one matches it.",))
+
+
+def _symbol_at(n: int, symbol: str) -> Tracker:
+    """state: how many symbols have been read, or True/False once the n-th has."""
+    def step(state, read):
+        if isinstance(state, bool):
+            return state
+        return (read == symbol) if state == n - 1 else state + 1
+
+    def fact(state):
+        if isinstance(state, bool):
+            return f'Symbol number {n} is {"" if state else "not "}"{symbol}".'
+        return f"Exactly {_count(state, None)} read."
+
+    def reason(before, read, after):
+        if isinstance(before, bool):
+            return f"Symbol number {n} has been read, and nothing later changes it."
+        if isinstance(after, bool):
+            return f'This is symbol number {n}, and it is {"" if after else "not "}"{symbol}".'
+        return "One more symbol has been read."
+
+    return Tracker(0, step, lambda s: s is True, lambda s: (fact(s),), reason,
+                   (f'Whether symbol number {n} is "{symbol}", or how far the string is from it.',))
+
+
+def _symbol_from_end(n: int, symbol: str) -> Tracker:
+    """state: for each of the last n symbols (oldest first), whether it was the one asked about."""
+    def step(state, read):
+        return (state + (read == symbol,))[-n:]
+
+    def fact(state):
+        places = [str(len(state) - i) for i, hit in enumerate(state) if hit]
+        short = f" Only {_count(len(state), None)} read." if len(state) < n else ""
+        if not places:
+            return f'None of the last {n} symbols is "{symbol}".' + short
+        return f'"{symbol}" is at position {", ".join(places)} from the end.' + short
+
+    def reason(before, read, after):
+        return f'"{read}" is now the last symbol, and every earlier one moves one place back.'
+
+    return Tracker((), step, lambda s: len(s) == n and s[0], lambda s: (fact(s),), reason,
+                   (f'Which of the last {n} symbols were "{symbol}".',))
+
+
+def _occurrences(pattern: str, n: int, at_least: bool) -> Tracker:
+    """state: (the ending that may begin the next occurrence, occurrences counted up to n + 1)."""
+    shown = show(pattern)
+
+    def longest(text):
+        return next((text[-size:] for size in range(min(len(text), len(pattern) - 1), 0, -1)
+                     if text.endswith(pattern[:size])), "")
+
+    def step(state, symbol):
+        text = state[0] + symbol
+        return longest(text), min(n + 1, state[1] + text.endswith(pattern))
+
+    def fact(state):
+        times = f"more than {n}" if state[1] > n else str(state[1])
+        tail = f" The string read ends with {show(state[0])}." if state[0] else ""
+        return f"{shown} has appeared {times} times.{tail}"
+
+    def reason(before, symbol, after):
+        if after[1] > before[1]:
+            return f"This completes another occurrence of {shown}."
+        return f"No new occurrence of {shown} ends here."
+
+    return Tracker(("", 0), step, lambda s: s[1] >= n if at_least else s[1] <= n, lambda s: (fact(s),), reason,
+                   (f"How many times {shown} has appeared, and how much of it the string read ends with.",))
 
 
 def _combined(kind: str, parts: List[Tracker]) -> Tracker:
@@ -318,6 +407,17 @@ def tracker_for(spec: LogicSpec, alphabet: List[str]) -> Tracker:
         return _value(alphabet, int(target), kind == "DIVISIBLE_BY")
     if kind == "EVEN_NUMBER":
         return _value(alphabet, 2, True)
+    if kind == "SAME_ENDS":
+        return _same_ends()
+    if kind == "VALUE_MOD":
+        r, k = (int(part) for part in target.split(":"))
+        return _value(alphabet, k, True, r)
+    if kind in ("SYMBOL_AT", "SYMBOL_AT_END"):
+        place, symbol = target.split(":")
+        return (_symbol_at if kind == "SYMBOL_AT" else _symbol_from_end)(int(place), symbol)
+    if kind in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+        pattern, count = target.split(":")
+        return _occurrences(pattern, int(count), kind == "MIN_OCCURRENCES")
     if kind in ("PRODUCT_EVEN", "PRODUCT_ODD"):
         return _product(kind == "PRODUCT_EVEN")
     raise ValueError(f"There is no explanation for this kind of condition: {kind}.")
@@ -369,6 +469,22 @@ def _condition(spec: LogicSpec) -> str:
         verb = "are not" if kind == "NOT_DIVISIBLE_BY" else "are"
         k = 2 if kind == "EVEN_NUMBER" else int(target)
         return f"{verb}, read as {named} numbers, divisible by {k}"
+    if kind == "SAME_ENDS":
+        return "start and end with the same symbol"
+    if kind == "VALUE_MOD":
+        r, k = (int(part) for part in target.split(":"))
+        base = DeterministicValidator._radix(spec.alphabet)[0]
+        named = {2: "binary", 10: "decimal"}.get(base, f"base-{base}")
+        return f"leave remainder {r}, read as {named} numbers and divided by {k}"
+    if kind in ("SYMBOL_AT", "SYMBOL_AT_END"):
+        place, symbol = target.split(":")
+        where = "from the start" if kind == "SYMBOL_AT" else "from the end"
+        return f'have "{symbol}" at position {int(place)} {where}'
+    if kind in ("MIN_OCCURRENCES", "MAX_OCCURRENCES"):
+        pattern, count = target.split(":")
+        bound = "at least" if kind == "MIN_OCCURRENCES" else "at most"
+        times = "time" if int(count) == 1 else "times"
+        return f"contain {show(pattern)} {bound} {int(count)} {times}, overlaps counted"
     if kind in ("PRODUCT_EVEN", "PRODUCT_ODD"):
         return f"have an {'even' if kind == 'PRODUCT_EVEN' else 'odd'} product of digits"
     raise ValueError(f"There is no description for this kind of condition: {kind}.")
