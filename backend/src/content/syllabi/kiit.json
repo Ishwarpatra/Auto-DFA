@@ -1,0 +1,148 @@
+{
+  "id": "kiit",
+  "name": "KIIT",
+  "order_confirmed": false,
+  "reviewed": false,
+  "order_note": "The unit order of this syllabus is not confirmed. Topics are listed in the broad order common to all the lists read: finite automata, then grammars and pushdown automata, then Turing machines and undecidability. The order inside each of these three parts is this app's own.",
+  "note": "Topics of both syllabus versions are listed, each marked with the versions that name it. Which version applies to students admitted in 2024 and 2025 is not confirmed.",
+  "versions": [
+    {
+      "id": "2022",
+      "applies_to": "Course CS21003, 2022-23 batch",
+      "source": "https://cse.kiit.ac.in/wp-content/uploads/2025/04/Syllabus-Updated-SCE-2025-04-05.pdf"
+    },
+    {
+      "id": "2026",
+      "applies_to": "Course CS21002, 2026 batch onwards",
+      "source": "https://cse.kiit.ac.in/wp-content/uploads/2026/08/Syllabus_for_SCSE_18_08_2026.pdf"
+    }
+  ],
+  "topics": [
+    {
+      "id": "dfa",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "nfa",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "minimisation",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "myhill_nerode",
+      "versions": [
+        "2022"
+      ]
+    },
+    {
+      "id": "moore_mealy",
+      "versions": [
+        "2022"
+      ]
+    },
+    {
+      "id": "regex",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "arden",
+      "versions": [
+        "2022"
+      ]
+    },
+    {
+      "id": "state_elimination",
+      "versions": [
+        "2026"
+      ]
+    },
+    {
+      "id": "pumping_lemma",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "closure",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "decision_properties",
+      "versions": [
+        "2022"
+      ]
+    },
+    {
+      "id": "grammars",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "chomsky",
+      "versions": [
+        "2022"
+      ]
+    },
+    {
+      "id": "normal_forms",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "cyk",
+      "versions": [
+        "2026"
+      ]
+    },
+    {
+      "id": "pda",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "turing",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "undecidability",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    },
+    {
+      "id": "pcp",
+      "versions": [
+        "2022",
+        "2026"
+      ]
+    }
+  ]
+}

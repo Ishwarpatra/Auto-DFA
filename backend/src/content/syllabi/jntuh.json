@@ -1,0 +1,55 @@
+{
+  "id": "jntuh",
+  "name": "JNTU Hyderabad",
+  "order_confirmed": false,
+  "reviewed": false,
+  "order_note": "The unit order of this syllabus is not confirmed. Topics are listed in the broad order common to all the lists read: finite automata, then grammars and pushdown automata, then Turing machines and undecidability. The order inside each of these three parts is this app's own.",
+  "versions": [
+    {
+      "id": "r22",
+      "applies_to": "Regulation R22",
+      "source": "https://jntuh.ac.in/uploads/academics/R22B.Tech.CSITCourseStructureSyllabus.pdf"
+    }
+  ],
+  "topics": [
+    {
+      "id": "dfa"
+    },
+    {
+      "id": "nfa"
+    },
+    {
+      "id": "minimisation"
+    },
+    {
+      "id": "moore_mealy"
+    },
+    {
+      "id": "regex"
+    },
+    {
+      "id": "pumping_lemma"
+    },
+    {
+      "id": "closure"
+    },
+    {
+      "id": "grammars"
+    },
+    {
+      "id": "normal_forms"
+    },
+    {
+      "id": "pda"
+    },
+    {
+      "id": "turing"
+    },
+    {
+      "id": "undecidability"
+    },
+    {
+      "id": "pcp"
+    }
+  ]
+}

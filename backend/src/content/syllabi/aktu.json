@@ -1,0 +1,62 @@
+{
+  "id": "aktu",
+  "name": "AKTU",
+  "order_confirmed": false,
+  "reviewed": false,
+  "order_note": "The unit order of this syllabus is not confirmed. Topics are listed in the broad order common to all the lists read: finite automata, then grammars and pushdown automata, then Turing machines and undecidability. The order inside each of these three parts is this app's own.",
+  "note": "The list was read from a copy on a third-party site.",
+  "versions": [
+    {
+      "id": "b-tech-2",
+      "applies_to": "B.Tech second year",
+      "source": "https://aktuhub.in/wp-content/uploads/2024/08/B.Tech_2nd_Yr_CSE_v3.pdf"
+    }
+  ],
+  "topics": [
+    {
+      "id": "dfa"
+    },
+    {
+      "id": "nfa"
+    },
+    {
+      "id": "minimisation"
+    },
+    {
+      "id": "moore_mealy"
+    },
+    {
+      "id": "regex"
+    },
+    {
+      "id": "arden"
+    },
+    {
+      "id": "pumping_lemma"
+    },
+    {
+      "id": "closure"
+    },
+    {
+      "id": "grammars"
+    },
+    {
+      "id": "chomsky"
+    },
+    {
+      "id": "normal_forms"
+    },
+    {
+      "id": "pda"
+    },
+    {
+      "id": "turing"
+    },
+    {
+      "id": "undecidability"
+    },
+    {
+      "id": "pcp"
+    }
+  ]
+}

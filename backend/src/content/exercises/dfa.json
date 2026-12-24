@@ -1,0 +1,359 @@
+[
+  {
+    "id": "dfa-01",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that contain 01.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "CONTAINS",
+      "target": "01"
+    },
+    "must_accept": [
+      "01",
+      "001",
+      "1101",
+      "010"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "1",
+      "10",
+      "1110"
+    ],
+    "hints": [
+      "What must you remember before 01 has appeared?",
+      "Once 01 has appeared, can anything read later change your answer?"
+    ]
+  },
+  {
+    "id": "dfa-02",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that end with 1.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "ENDS_WITH",
+      "target": "1"
+    },
+    "must_accept": [
+      "1",
+      "01",
+      "111"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "10"
+    ],
+    "hints": [
+      "Which single fact about the string read so far decides the answer?",
+      "Can the empty string end with 1?"
+    ]
+  },
+  {
+    "id": "dfa-03",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that have an even number of 1s.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "EVEN_COUNT",
+      "target": "1"
+    },
+    "must_accept": [
+      "",
+      "0",
+      "11",
+      "0110"
+    ],
+    "must_reject": [
+      "1",
+      "0001",
+      "111"
+    ],
+    "hints": [
+      "Do you need the exact number of 1s?",
+      "Is 0 an even number?"
+    ]
+  },
+  {
+    "id": "dfa-04",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {a, b} that accepts exactly the strings that start with ab.",
+    "alphabet": [
+      "a",
+      "b"
+    ],
+    "answer": {
+      "logic_type": "STARTS_WITH",
+      "target": "ab"
+    },
+    "must_accept": [
+      "ab",
+      "aba",
+      "abbb"
+    ],
+    "must_reject": [
+      "",
+      "a",
+      "ba",
+      "aab"
+    ],
+    "hints": [
+      "What happens to a string whose first symbol is b?",
+      "Think about a trap state."
+    ]
+  },
+  {
+    "id": "dfa-05",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that do not contain 11.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "NOT_CONTAINS",
+      "target": "11"
+    },
+    "must_accept": [
+      "",
+      "0",
+      "1",
+      "1010",
+      "0100"
+    ],
+    "must_reject": [
+      "11",
+      "011",
+      "1101"
+    ],
+    "hints": [
+      "First think of the machine for strings that do contain 11.",
+      "Which states of that machine should accept now?"
+    ]
+  },
+  {
+    "id": "dfa-06",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that end with 00.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "ENDS_WITH",
+      "target": "00"
+    },
+    "must_accept": [
+      "00",
+      "100",
+      "0100",
+      "000"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "001",
+      "10"
+    ],
+    "hints": [
+      "How many 0s at the end do you need to tell apart?",
+      "What does reading a 1 do to what you remember?"
+    ]
+  },
+  {
+    "id": "dfa-07",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings whose length is at most 2.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "MAX_LENGTH",
+      "target": "2"
+    },
+    "must_accept": [
+      "",
+      "0",
+      "1",
+      "10",
+      "11"
+    ],
+    "must_reject": [
+      "000",
+      "0101"
+    ],
+    "hints": [
+      "How many different lengths matter?",
+      "What happens to a string that is already too long?"
+    ]
+  },
+  {
+    "id": "dfa-08",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that, read as binary numbers, are divisible by 3. The empty string counts as the number 0.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "DIVISIBLE_BY",
+      "target": "3"
+    },
+    "must_accept": [
+      "",
+      "0",
+      "11",
+      "110",
+      "1001"
+    ],
+    "must_reject": [
+      "1",
+      "10",
+      "100",
+      "101"
+    ],
+    "hints": [
+      "Which remainders can a number leave when divided by 3?",
+      "Adding a bit d on the right turns the number v into 2v + d."
+    ]
+  },
+  {
+    "id": "dfa-09",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that start with 1 and end with 0.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "AND",
+      "children": [
+        {
+          "logic_type": "STARTS_WITH",
+          "target": "1"
+        },
+        {
+          "logic_type": "ENDS_WITH",
+          "target": "0"
+        }
+      ]
+    },
+    "must_accept": [
+      "10",
+      "100",
+      "1110",
+      "1010"
+    ],
+    "must_reject": [
+      "",
+      "1",
+      "0",
+      "010",
+      "101"
+    ],
+    "hints": [
+      "What happens to a string that starts with 0?",
+      "After a correct start, what is the one thing still to remember?"
+    ]
+  },
+  {
+    "id": "dfa-10",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {a, b} that accepts exactly the strings in which the number of a's is divisible by 3.",
+    "alphabet": [
+      "a",
+      "b"
+    ],
+    "answer": {
+      "logic_type": "COUNT_MOD",
+      "target": "a:0:3"
+    },
+    "must_accept": [
+      "",
+      "b",
+      "aaa",
+      "abababb"
+    ],
+    "must_reject": [
+      "a",
+      "aa",
+      "aaaa"
+    ],
+    "hints": [
+      "Does reading b change anything?",
+      "Is 0 divisible by 3?"
+    ]
+  },
+  {
+    "id": "dfa-11",
+    "topic": "dfa",
+    "kind": "draw_dfa",
+    "reviewed": false,
+    "question": "Draw a DFA over {0, 1} that accepts exactly the strings that have an even number of 0s and an even number of 1s.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "answer": {
+      "logic_type": "AND",
+      "children": [
+        {
+          "logic_type": "EVEN_COUNT",
+          "target": "0"
+        },
+        {
+          "logic_type": "EVEN_COUNT",
+          "target": "1"
+        }
+      ]
+    },
+    "must_accept": [
+      "",
+      "00",
+      "11",
+      "0101",
+      "1001"
+    ],
+    "must_reject": [
+      "0",
+      "1",
+      "01",
+      "001"
+    ],
+    "hints": [
+      "How many combinations of even and odd are there?",
+      "Which arrows change the parity of the 0s?"
+    ]
+  }
+]

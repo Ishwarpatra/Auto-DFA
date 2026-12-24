@@ -1,0 +1,574 @@
+[
+  {
+    "id": "minimisation-01",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q1",
+        "q2"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q0",
+          "1": "q1"
+        },
+        "q1": {
+          "0": "q0",
+          "1": "q2"
+        },
+        "q2": {
+          "0": "q0",
+          "1": "q1"
+        }
+      }
+    },
+    "must_accept": [
+      "1",
+      "11",
+      "01"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "10"
+    ],
+    "hints": [
+      "Do the two accepting states go to the same kind of state on each symbol?"
+    ]
+  },
+  {
+    "id": "minimisation-02",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q1",
+        "q2"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q0",
+          "1": "q1"
+        },
+        "q1": {
+          "0": "q2",
+          "1": "q1"
+        },
+        "q2": {
+          "0": "q1",
+          "1": "q2"
+        }
+      }
+    },
+    "must_accept": [
+      "1",
+      "10",
+      "0100"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "000"
+    ],
+    "hints": [
+      "Can the machine ever leave the accepting states?"
+    ]
+  },
+  {
+    "id": "minimisation-03",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q0",
+        "q2"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q1"
+        },
+        "q1": {
+          "0": "q2",
+          "1": "q2"
+        },
+        "q2": {
+          "0": "q3",
+          "1": "q3"
+        },
+        "q3": {
+          "0": "q0",
+          "1": "q0"
+        }
+      }
+    },
+    "must_accept": [
+      "",
+      "00",
+      "0101"
+    ],
+    "must_reject": [
+      "0",
+      "1",
+      "011"
+    ],
+    "hints": [
+      "Which states accept after reading one more symbol?"
+    ]
+  },
+  {
+    "id": "minimisation-04",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q2",
+        "q3"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q2"
+        },
+        "q1": {
+          "0": "q1",
+          "1": "q1"
+        },
+        "q2": {
+          "0": "q2",
+          "1": "q2"
+        },
+        "q3": {
+          "0": "q0",
+          "1": "q3"
+        }
+      }
+    },
+    "must_accept": [
+      "1",
+      "10",
+      "111"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "01"
+    ],
+    "hints": [
+      "Start by listing the states that some string can reach."
+    ]
+  },
+  {
+    "id": "minimisation-05",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q0",
+        "q1",
+        "q2"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q2"
+        },
+        "q1": {
+          "0": "q2",
+          "1": "q0"
+        },
+        "q2": {
+          "0": "q0",
+          "1": "q1"
+        }
+      }
+    },
+    "must_accept": [
+      "",
+      "0",
+      "1",
+      "0110"
+    ],
+    "must_reject": [],
+    "hints": [
+      "Is there any string this machine rejects?"
+    ]
+  },
+  {
+    "id": "minimisation-06",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q2"
+        },
+        "q1": {
+          "0": "q1",
+          "1": "q0"
+        },
+        "q2": {
+          "0": "q2",
+          "1": "q1"
+        }
+      }
+    },
+    "must_accept": [],
+    "must_reject": [
+      "",
+      "0",
+      "1",
+      "0110"
+    ],
+    "hints": [
+      "Is there any string this machine accepts?"
+    ]
+  },
+  {
+    "id": "minimisation-07",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3",
+        "q4"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q1",
+        "q3"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q2"
+        },
+        "q1": {
+          "0": "q3",
+          "1": "q1"
+        },
+        "q2": {
+          "0": "q4",
+          "1": "q2"
+        },
+        "q3": {
+          "0": "q1",
+          "1": "q3"
+        },
+        "q4": {
+          "0": "q2",
+          "1": "q4"
+        }
+      }
+    },
+    "must_accept": [
+      "0",
+      "01",
+      "000"
+    ],
+    "must_reject": [
+      "",
+      "1",
+      "10"
+    ],
+    "hints": [
+      "What decides whether a string is accepted? Which symbol settles it?"
+    ]
+  },
+  {
+    "id": "minimisation-08",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q2",
+        "q3"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q0"
+        },
+        "q1": {
+          "0": "q2",
+          "1": "q0"
+        },
+        "q2": {
+          "0": "q3",
+          "1": "q2"
+        },
+        "q3": {
+          "0": "q2",
+          "1": "q3"
+        }
+      }
+    },
+    "must_accept": [
+      "00",
+      "100",
+      "0011"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "1010"
+    ],
+    "hints": [
+      "Once an accepting state is reached, can the machine leave the accepting states?"
+    ]
+  },
+  {
+    "id": "minimisation-09",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "0",
+      "1"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3",
+        "q4"
+      ],
+      "alphabet": [
+        "0",
+        "1"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q3",
+        "q4"
+      ],
+      "transitions": {
+        "q0": {
+          "0": "q1",
+          "1": "q2"
+        },
+        "q1": {
+          "0": "q3",
+          "1": "q3"
+        },
+        "q2": {
+          "0": "q4",
+          "1": "q4"
+        },
+        "q3": {
+          "0": "q3",
+          "1": "q3"
+        },
+        "q4": {
+          "0": "q3",
+          "1": "q3"
+        }
+      }
+    },
+    "must_accept": [
+      "00",
+      "11",
+      "010"
+    ],
+    "must_reject": [
+      "",
+      "0",
+      "1"
+    ],
+    "hints": [
+      "Fill the table. Which pairs stay unmarked after every round?"
+    ]
+  },
+  {
+    "id": "minimisation-10",
+    "topic": "minimisation",
+    "kind": "minimise_dfa",
+    "reviewed": false,
+    "question": "Give the minimal DFA, with every arrow, for the same language as this machine.",
+    "alphabet": [
+      "a",
+      "b"
+    ],
+    "machine": {
+      "states": [
+        "q0",
+        "q1",
+        "q2",
+        "q3"
+      ],
+      "alphabet": [
+        "a",
+        "b"
+      ],
+      "start_state": "q0",
+      "accept_states": [
+        "q2"
+      ],
+      "transitions": {
+        "q0": {
+          "a": "q1",
+          "b": "q3"
+        },
+        "q1": {
+          "a": "q1",
+          "b": "q2"
+        },
+        "q2": {
+          "a": "q1",
+          "b": "q3"
+        },
+        "q3": {
+          "a": "q1",
+          "b": "q0"
+        }
+      }
+    },
+    "must_accept": [
+      "ab",
+      "aab",
+      "bbab"
+    ],
+    "must_reject": [
+      "",
+      "a",
+      "b",
+      "aba"
+    ],
+    "hints": [
+      "Compare the arrows leaving q0 and q3."
+    ]
+  }
+]
