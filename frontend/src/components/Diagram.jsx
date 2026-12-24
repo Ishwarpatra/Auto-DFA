@@ -20,12 +20,13 @@ function nodeColors(id, dfa) {
   return NODE_COLORS.regular;
 }
 
-// The arrowheads, used on screen and in the downloaded picture.
-export function Markers() {
+// The arrowheads, used on screen and in the downloaded picture. Each diagram on a
+// page passes its own `prefix`, so that no two share an id.
+export function Markers({ prefix = "" }) {
   return (
     <defs>
       {[["arrow", "#1e293b"], ["arrow-on", "#1d4ed8"]].map(([id, fill]) => (
-        <marker key={id} id={id} markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="11" refY="5.5" orient="auto">
+        <marker key={id} id={prefix + id} markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="11" refY="5.5" orient="auto">
           <path d="M 0 0 L 12 5.5 L 0 11 L 3 5.5 Z" fill={fill} />
         </marker>
       ))}
@@ -45,6 +46,7 @@ export default function Diagram({ dfa, panelRef }) {
   const [hovered, setHovered] = useState(null); // { state } or { src, dest }
   const [focused, setFocused] = useState(null);
   const descriptionId = useId();
+  const prefix = useId().replace(/\W/g, ""); // goes inside url(#...)
 
   const layouts = useMemo(() => [layoutDiagram(dfa), layoutDiagram(dfa, { vertical: true })], [dfa]);
   const layout = canvas && pickLayout(...layouts, canvas, canvas.obstacles);
@@ -143,8 +145,8 @@ export default function Diagram({ dfa, panelRef }) {
         onPointerCancel={handlePointerEnd}
         style={{ cursor: isPanning ? "grabbing" : "grab" }}
       >
-        <Markers />
-        {layout && <Drawing dfa={dfa} layout={layout} highlight={highlight} tracing={tracing} />}
+        <Markers prefix={prefix} />
+        {layout && <Drawing dfa={dfa} layout={layout} highlight={highlight} tracing={tracing} prefix={prefix} />}
       </svg>
 
       {/* The transitions in words, read by screen readers but not shown */}
@@ -162,7 +164,7 @@ export default function Diagram({ dfa, panelRef }) {
   );
 }
 
-export function Drawing({ dfa, layout, highlight, tracing }) {
+export function Drawing({ dfa, layout, highlight, tracing, prefix = "" }) {
   const { nodes, edges, startArrow } = layout;
   // "is-on" for what is being traced, "is-dim" for everything else.
   const mark = (on) => (highlight ? (on ? " is-on" : " is-dim") : "");
@@ -193,7 +195,7 @@ export function Drawing({ dfa, layout, highlight, tracing }) {
       <g className={`dfa-item${mark(highlight?.states.has(dfa.start_state))}`}>
         <line
           x1={startArrow.from.x} y1={startArrow.from.y} x2={startArrow.to.x} y2={startArrow.to.y}
-          stroke="#1e293b" strokeWidth="2" markerEnd="url(#arrow)"
+          stroke="#1e293b" strokeWidth="2" markerEnd={`url(#${prefix}arrow)`}
         />
         <text x={startArrow.text.x} y={startArrow.text.y + 4} textAnchor="middle" fontSize="12" fontWeight="700" fill="#475569">START</text>
       </g>
@@ -211,7 +213,7 @@ export function Drawing({ dfa, layout, highlight, tracing }) {
           >
             {/* A wide invisible line, so a thin arrow is easy to point at */}
             <path d={edge.d} fill="none" stroke="transparent" strokeWidth="14" />
-            <path className="dfa-edge" d={edge.d} fill="none" stroke="#334155" strokeWidth="2" markerEnd={on ? "url(#arrow-on)" : "url(#arrow)"} />
+            <path className="dfa-edge" d={edge.d} fill="none" stroke="#334155" strokeWidth="2" markerEnd={`url(#${prefix}arrow${on ? "-on" : ""})`} />
           </g>
         );
       })}

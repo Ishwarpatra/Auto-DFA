@@ -65,6 +65,15 @@ test("a valid result is drawn, with its properties and every transition in words
   for (const label of ["Zoom in", "Zoom out", "Reset zoom"]) assert.match(html, new RegExp(`aria-label="${label}"`));
 });
 
+test("two diagrams on one page do not share arrowhead ids", () => {
+  const html = renderToStaticMarkup(createElement("div", null,
+    createElement(components.Canvas, { data: good, loading: false, error: null }),
+    createElement(components.Canvas, { data: good, loading: false, error: null })));
+  const ids = [...html.matchAll(/<marker id="([^"]+)"/g)].map((found) => found[1]);
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, 4);
+});
+
 for (const [what, valid] of [["false", false], ["absent", undefined], ["the text 'true'", "true"], ["1", 1]]) {
   test(`when "valid" is ${what} no diagram and no transition table are shown`, () => {
     const html = canvas({ data: { dfa: good.dfa, valid, message: "FAIL: '01' -> Got False, Expected True" } });

@@ -6,7 +6,6 @@ import { readFileSync } from "node:fs";
 import {
   clampView, describeDfa, drawingBlocker, groupEdges, layoutDiagram, pickLayout, transitionRows, viewBoxFor,
 } from "./diagramLayout.js";
-import { knownBug } from "../test-support/knownBug.js";
 
 const fixtures = JSON.parse(readFileSync(new URL("../e2e/fixtures.json", import.meta.url), "utf8"));
 
@@ -20,7 +19,7 @@ function randomSource(seed) {
 }
 
 // Complete DFAs up to the size where the diagram is meant to stay clean: 8 states
-// and 3 symbols (see E13 and E14 for larger ones).
+// and 3 symbols (see E13 for larger ones).
 function randomMachines(count) {
   const rand = randomSource(20261223);
   return Array.from({ length: count }, (_, i) => {
@@ -91,6 +90,12 @@ function assertReadable(name, machine) {
         assert.ok(!overlaps(boxOf(e.label), boxOf(other.label)),
           `${where}: labels ${e.src}->${e.dest} and ${other.src}->${other.dest} overlap`);
       }
+      for (const other of edges) {
+        const tip = other.points.at(-1);
+        const at = { minX: tip.x, minY: tip.y, maxX: tip.x, maxY: tip.y };
+        assert.ok(other === e || !overlaps(boxOf(e.label), at),
+          `${where}: label ${e.src}->${e.dest} hides the head of ${other.src}->${other.dest}`);
+      }
       for (const n of nodes) {
         assert.ok(!overlaps(boxOf(e.label), circleBox(n)), `${where}: label ${e.src}->${e.dest} covers ${n.id}`);
         if (n.id !== e.src && n.id !== e.dest) {
@@ -116,24 +121,28 @@ test("random diagrams: labels on their own arrows and clear, no arrow through an
   for (const [name, machine] of RANDOM) assertReadable(name, machine);
 });
 
-// Backend machines the diagram still gets wrong, each with its own expected failure.
-const UNREADABLE = {
-  "hexadecimal strings divisible by 2": "E14: a label listing 8 symbols covers a state",
-  "hexadecimal strings divisible by 3": "E14: labels listing many symbols lie on each other",
-  "contains 00 or divisible by 11": "E16 (open): an arrow runs through a state it does not connect",
-  "length is divisible by 11 and number of 1s is even": "E16 (open): arrows run through states they do not connect",
-};
-
 test("backend diagrams: labels on their own arrows and clear, no arrow through another state", () => {
-  for (const [name, machine] of drawable) {
-    if (!(name in UNREADABLE)) assertReadable(name, machine);
-  }
+  for (const [name, machine] of drawable) assertReadable(name, machine);
 });
 
-for (const [prompt, reason] of Object.entries(UNREADABLE)) {
-  const machine = fixtures[prompt].dfa;
-  knownBug(`"${prompt}" can be read`, reason, () => assertReadable(prompt, machine));
+// The DFA for "ends with <word>": each state is how much of the word has just been read.
+function endsWith(word) {
+  const alphabet = [...new Set(word)].sort();
+  const longest = (text) => {
+    let n = Math.min(text.length, word.length);
+    while (!text.endsWith(word.slice(0, n))) n--;
+    return n;
+  };
+  const states = Array.from({ length: word.length + 1 }, (_, n) => `q${n}`);
+  const transitions = Object.fromEntries(states.map((state, n) => [
+    state, Object.fromEntries(alphabet.map((a) => [a, `q${longest(word.slice(0, n) + a)}`])),
+  ]));
+  return { states, alphabet, transitions, start_state: "q0", accept_states: [states.at(-1)] };
 }
+
+test("diagrams whose labels list many symbols can be read", () => {
+  for (const word of ["compiler", "keyboard", "automata"]) assertReadable(`ends with ${word}`, endsWith(word));
+});
 
 test("the table and the spoken description give every transition of 200 random machines", () => {
   for (const [name, machine] of RANDOM) {

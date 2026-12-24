@@ -125,5 +125,13 @@ class TestGrammarBuilder(unittest.TestCase):
         self.assertIn("1S", grammar["S"])
 
 
+def test_a_state_with_no_productions_does_not_read_as_the_empty_string():
+    dfa = DFA(states={"q0", "q1"}, alphabet={"0"}, transitions={"q0": {"0": "q1"}},
+              start_state="q0", accept_states={"q0"})
+    text = GrammarBuilder.format_grammar(GrammarBuilder.build_from_dfa(dfa))
+    assert "  A has no productions" in text
+    assert not any(line.rstrip().endswith("->") for line in text.splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

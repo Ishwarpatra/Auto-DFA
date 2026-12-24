@@ -125,8 +125,6 @@ def test_generate_does_not_call_a_dropped_only_valid(client):
         "a DFA that accepts '01' is reported as valid for 'only contains 1s'"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="B09 (open): a broken character in a prompt ends in a server error, not a 400")
 @pytest.mark.parametrize("path", ["/generate", "/export/json", "/export/dot"])
 def test_a_broken_character_is_refused_cleanly(client, path):
     response = client.post(path, content=b'{"prompt": "ends with 1 \\ud800"}',
@@ -203,8 +201,6 @@ def test_oracle_matches_nothing_for_a_length_that_is_not_a_number(client):
     assert body["oracle_accept_examples"] == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="B11 (open): the oracle reads digits by their position in the request's alphabet list")
 def test_oracle_divisibility_does_not_depend_on_the_order_of_the_alphabet(client):
     body = client.post("/oracle/verify", json={
         "op_type": "DIVISIBLE_BY", "pattern": "3", "alphabet": ["2", "1", "0"], "test_strings": ["2", "10"],
@@ -213,8 +209,6 @@ def test_oracle_divisibility_does_not_depend_on_the_order_of_the_alphabet(client
     assert [r["satisfies"] for r in body["test_results"]] == [False, True]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="B11 (open): for a one-symbol alphabet the oracle's examples are strings over {0,1}")
 def test_oracle_examples_stay_inside_a_one_symbol_alphabet(client):
     body = client.post("/oracle/verify", json={"op_type": "CONTAINS", "pattern": "a", "alphabet": ["a"]}).json()
     examples = body["oracle_accept_examples"] + body["oracle_reject_examples"]

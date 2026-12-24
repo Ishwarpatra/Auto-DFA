@@ -12,6 +12,7 @@ from unittest.mock import DEFAULT, MagicMock, patch
 import fastapi.routing
 import httpx
 import pytest
+from limits import parse as parse_limit
 from fastapi.testclient import TestClient
 
 import api
@@ -123,6 +124,11 @@ class TestOracleLimits:
         assert response.status_code == 422
         assert len(response.content) < 1000
         assert response.json()["detail"][0]["loc"] == ["body", "test_strings"]
+
+    def test_a_very_long_field_name_is_not_repeated_in_full(self, client):
+        response = client.post("/machines/regex/to-nfa", json={"regex": "a", "x" * 50_000: 1})
+        assert response.status_code == 422
+        assert len(response.content) < 1000
 
     def test_many_bad_items_give_a_short_error_list(self, client):
         response = client.post("/oracle/verify", json=_oracle(test_strings=[1] * 400))
@@ -622,3 +628,82 @@ def test_export_refuses_a_prompt_exactly_as_generate_does(client, system, path, 
     exported = client.post(path, json={"prompt": "xyz"})
     assert generated.status_code == 400
     assert (exported.status_code, exported.json()) == (generated.status_code, generated.json())
+
+
+# ---------------------------------------------------------------------------
+# B09: a caller is refused before the request body is read
+# ---------------------------------------------------------------------------
+
+def _refusal(path, headers=(), method="POST"):
+    """The status the app answers with when reading the body is made to fail."""
+    sent = []
+
+    async def receive():
+        raise AssertionError("the body was read")
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+             "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"test"), *headers], "client": ("192.0.2.7", 1000), "server": ("test", 80)}
+    asyncio.run(api.app(scope, receive, send))
+    return sent[0]["status"]
+
+
+def test_a_wrong_key_is_refused_without_reading_the_body(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", "right-key")
+    assert _refusal("/generate") == 401
+    assert _refusal("/reverse-engineer", [(b"x-api-key", b"wrong")]) == 401
+
+
+def test_repeated_wrong_keys_get_429_and_the_right_key_still_works(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", "right-key")
+    client = TestClient(api.app)
+    wrong = [client.post("/machines/nfa/run", json={}, headers={"X-API-Key": "no"}).status_code for _ in range(32)]
+    assert wrong[:30] == [401] * 30 and wrong[30:] == [429, 429]
+    assert client.post("/machines/nfa/run", json={}, headers={"X-API-Key": "right-key"}).status_code == 422
+    api.limiter.reset()
+
+
+def test_requests_that_are_rejected_still_count_against_the_caller(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", None)
+    monkeypatch.setattr(security, "ALL_POSTS", parse_limit("3/minute"))
+    client = TestClient(api.app)
+    assert [client.post("/generate", json={}).status_code for _ in range(3)] == [422] * 3
+    refused = client.post("/generate", json={})
+    assert refused.status_code == 429 and refused.headers["retry-after"] == "60"
+    assert client.get("/health").status_code == 200  # reading is not counted
+    api.limiter.reset()
+
+
+def test_a_flood_of_wrong_keys_does_not_use_up_the_right_callers_allowance(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", "right-key")
+    monkeypatch.setattr(security, "ALL_POSTS", parse_limit("3/minute"))
+    client = TestClient(api.app)
+    for _ in range(10):
+        client.post("/generate", json={}, headers={"X-API-Key": "no"})
+    assert client.post("/generate", json={}, headers={"X-API-Key": "right-key"}).status_code == 422
+    api.limiter.reset()
+
+
+def test_a_caller_within_each_addresss_own_limit_is_not_stopped(monkeypatch):
+    api.limiter.reset()
+    monkeypatch.setattr(security, "API_KEY", None)
+    client = TestClient(api.app)
+    others = [client.post("/machines/regex/to-nfa", json={"regex": "a"}).status_code for _ in range(100)]
+    marks = [client.post("/teaching/mark", json={}).status_code for _ in range(600)]
+    assert 429 not in others + marks
+    api.limiter.reset()
+
+
+def test_every_address_that_takes_a_body_asks_for_the_key():
+    """The check before the body relies on this: no POST address is meant to be open."""
+    paths = api.app.openapi()["paths"]
+    posts = {path: methods["post"] for path, methods in paths.items() if "post" in methods}
+    assert len(posts) > 10
+    assert [path for path, post in posts.items() if {"APIKeyHeader": []} not in post.get("security", [])] == []

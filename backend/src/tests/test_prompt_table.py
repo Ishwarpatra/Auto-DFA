@@ -288,20 +288,61 @@ def test_request_that_cannot_be_answered_is_refused(prompt):
 
 
 # ---------------------------------------------------------------------------
-# Known: A19, clear sentences that are refused
+# A19: clear sentences that used to be refused
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, raises=PromptError, reason="A19 (open): this clear sentence is refused")
 @pytest.mark.parametrize("prompt,predicate", [
     ("strings that are not empty", lambda s: s != ""),
+    ("strings that are empty or end with 1", lambda s: s == "" or s.endswith("1")),
+    ("strings that start with 0 and are not empty", lambda s: s.startswith("0")),
     ("non-empty strings with an even number of 1s", lambda s: s != "" and ones(s) % 2 == 0),
-    ("length is at least 1 but not 3", lambda s: len(s) >= 1 and len(s) != 3),
-    ("divisible by 2 but not 4", lambda s: value(s) % 2 == 0 and value(s) % 4 != 0),
+    ("non-empty strings that do not contain 11", lambda s: s != "" and "11" not in s),
     ("strings of odd length that end in 1", lambda s: len(s) % 2 == 1 and s.endswith("1")),
+    ("odd-length strings containing 00", lambda s: len(s) % 2 == 1 and "00" in s),
+    ("strings of even length with no 11", lambda s: len(s) % 2 == 0 and "11" not in s),
     ("zeros appear an even number of times", lambda s: zeros(s) % 2 == 0),
+    ("even length and 1 appears an odd number of times", lambda s: len(s) % 2 == 0 and ones(s) % 2 == 1),
+    ("0 appears an even number of times and 1 appears an odd number of times",
+     lambda s: zeros(s) % 2 == 0 and ones(s) % 2 == 1),
+    ("only strings not containing 1s", lambda s: "1" not in s),
+    ("only those without 00", lambda s: "00" not in s),
+    ("accepts only even length", lambda s: len(s) % 2 == 0),
 ])
 def test_clear_sentence_is_answered(architect, prompt, predicate):
     assert first_wrong_word(architect, prompt, predicate) is None
+
+
+# A18 and the limits of the new wordings: these have two readings, so they are refused.
+@pytest.mark.parametrize("prompt", [
+    "starts with 1 but never 11",
+    "ends with 1 but never 11",
+    "multiples of 2 and multiples of 3",
+    # a bare number after "not": test_clause_matrix.py requires these to be refused
+    "length is at least 1 but not 3",
+    "divisible by 2 but not 4",
+    "non-empty strings that end with 1 or 0",
+    "strings of odd length that end in 1 or 00",
+    "only strings containing 1s",
+    "non-empty strings of 1s",
+    "1 does not appear an even number of times",
+    "0 and 1 appear an even number of times",
+    "starts with 1 and 1 appears an odd number of times",
+    "strings with 0s and 1s appear an even number of times",
+    "strings with both 0 and 1 appear an even number of times",
+    "strings with 0s or 1s appear an even number of times",
+    "strings containing a or b appear an odd number of times",
+    "strings that contain 0 and 1 appear an even number of times",
+    "binary strings with 0s and 1s appear an even number of times",
+    "even numbers and multiples of 3",
+    "odd numbers and multiples of 3",
+    "numbers divisible by 2 and multiples of 3",
+    "ternary multiples of 2 and multiples of 3",
+    "hexadecimal multiples of 2 and multiples of 3",
+    "multiples of 3 and even numbers",
+])
+def test_a_sentence_with_two_readings_is_refused(prompt):
+    with pytest.raises(PromptError):
+        analyst.analyze(prompt)
 
 
 # ---------------------------------------------------------------------------

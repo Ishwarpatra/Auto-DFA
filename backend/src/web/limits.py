@@ -10,6 +10,8 @@ MAX_JSON_BODY_BYTES = 64 * 1024
 # The multipart envelope around the image needs some room of its own.
 MAX_UPLOAD_BODY_BYTES = MAX_IMAGE_SIZE_BYTES + 64 * 1024
 MAX_REPORTED_ERRORS = 5
+# a field name or message in an error reply is cut to this many characters
+MAX_REPORTED_TEXT = 200
 
 MAX_ORACLE_PATTERN_LENGTH = 50
 MAX_ORACLE_SYMBOLS = 36

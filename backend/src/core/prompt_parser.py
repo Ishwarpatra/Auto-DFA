@@ -239,12 +239,13 @@ _LEAD_IN = (
 _ONLY_LIMITS_THE_SET = (
     r"(?:(?:the|those|all|any|binary|ternary|decimal|hexadecimal|hex|odd|even|non-?empty|empty) )*"
     r"(?:strings?|words?|inputs?|numbers?(?! of)|integers?|sequences?|multiples of)(?![\w-])"
-    r"|those (?:that|which|with|starting|beginning|ending|containing)\b"
+    r"|those (?:that|which|with|without|starting|beginning|ending|containing)\b"
+    r"|(?:of )?(?:even|odd) length\b"
     r"|(?:starts?|starting|begins?|beginning|ends?|ending|terminates?|terminating) "
     r"(?:(?:and|or) (?:starts?|starting|begins?|beginning|ends?|ending) )?(?:with|in)\b"
 )
 # "only strings with 0s" may mean strings made of nothing but 0s
-_WITH_A_BARE_PLURAL = r"\b(?:with|has|have|having) (?:zeroe?s|ones|(?:[0-9a-z]|\u00a7\d+\u00a7)'?s)(?=$| and\b| or\b)"
+_WITH_A_BARE_PLURAL = r"\b(?:with|(?<!not )containing|has|have|having) (?:zeroe?s|ones|(?:[0-9a-z]|\u00a7\d+\u00a7)'?s)(?=$| and\b| or\b)"
 _AMBIGUOUS_ONLY = ("\"only\" here may mean that every symbol is the one named. For that, say what must not appear, "
                    "for example \"does not contain 0\". To limit which strings are accepted, say "
                    "\"only strings that ...\".")
@@ -302,6 +303,8 @@ class Atom:
     names_value: bool = False      # it says whose divisibility it means
     own_subject: bool = False      # it names strings of its own: "or strings with ..."
     leading_not: bool = False      # it was negated by a "not" or "never" in front
+    never: bool = False            # ... and the word was "never"
+    appears: bool = False          # worded "1s appear ...", with the symbol as the subject
 
 
 # "is" is a word, never the plural of the letter i.
@@ -467,6 +470,8 @@ class _Clause:
             (rf"{_HAVE}(?:(?:a|the) )?(?:maximum|max) length(?: of| is)? {_N}(?: {_UNIT})?",
              lambda m: length_atom(m, high=self.number(m["n"]))),
             (rf"{_HAVE}{_CMP} length {_N}", length_atom),
+            (r"(?:(?:is|are) )?(?P<non>non-?)?empty",
+             lambda m: Atom("LENGTH", low=1) if m["non"] else Atom("LENGTH", low=0, high=0)),
             (rf"(?:is )?{_HAVE}{_CMP} {_N} {_UNIT}(?: long| in length)?", length_atom),
             (rf"(?:is )?{_HAVE}{_N} {_UNIT} (?:long|in length)", length_atom),
             (rf"{_HAVE}{length}(?: of)?(?: is)? {_RANGE}(?: {_UNIT})?",
@@ -486,6 +491,8 @@ class _Clause:
             # counting one symbol
             (rf"{_HAVE}(?:an? )?{parity} (?:number|count|amount|quantity) of {_SYM}",
              lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
+            (rf"{_SYM} (?:appears?|occurs?) (?:an? )?{parity} number of times",
+             lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"), appears=True)),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {parity}",
              lambda m: Atom("PARITY", pattern=self.symbol(m["sym"]), low=int(m["p"].lower() == "odd"))),
             (rf"{_HAVE}{number_of} {_SYM}(?: is)? {_MULTIPLE} {_N}",
@@ -600,6 +607,7 @@ class _Clause:
                     break
                 atom.negated = atom.explicit_not = negated
                 atom.leading_not = bool(prefix)
+                atom.never = prefix is not None and prefix[0].lower().startswith("never")
                 verb = re.match(rf"{_CONTAINS_VERB}\b", text, re.I)
                 atom.verb = verb[0].lower() if verb else "no" if no_after_verb or without else ""
                 atom.form = _form(text)
@@ -715,6 +723,13 @@ def _clauses(body: str, quoted: List[str]) -> Tuple[str, List[Atom]]:
     if operator == "AND" and any(re.match(_OWN_SUBJECT, t, re.I) and not re.match(_SAME_STRING, t, re.I)
                                  for t in texts[1:]):
         _fail(_TWO_SETS)
+    if (operator == "AND" and re.match(_NUMBER_SET, texts[0], re.I)
+            and any(re.match(_MULTIPLES_NOUN, t, re.I) for t in texts[1:])):
+        _fail(_TWO_SETS)
+    # "with 0s and 1s appear an even number of times": the verb may belong to both symbols
+    if any(atom.appears and re.search(_ENDS_IN_A_SYMBOL, before, re.I) for before, atom in zip(texts, atoms[1:])):
+        _fail("It is not clear which symbols this is about. Write each condition out, for example "
+              "\"number of 0s is even and number of 1s is even\".")
     _check_follow_ons(atoms, operator)
 
     negated_text = None
@@ -759,6 +774,12 @@ _NEW_STRINGS = (r"(?:(?:the|a|an|only|just|then|all|every|any|each|other) )*"
                 r"(?:strings?|words?|inputs?|sequences?|numbers?(?! of)|integers?|those|ones|others)(?![\w-])")
 # "those with 00", "any with 00": a determiner and no noun
 _WITHOUT_NOUN = r"(?:(?:all|those|any|every|each) )+(?:not )?with\b"
+# "multiples of 2 and multiples of 3" lists two sets of numbers as much as it asks for both
+_BASES = r"(?:(?:all|the|only|binary|ternary|decimal|hexadecimal|hex) )*"
+_MULTIPLES_NOUN = rf"{_BASES}multiples of\b"
+# a first condition that names a set of numbers without "that are"
+_NUMBER_SET = rf"{_BASES}(?:(?:even|odd) (?:(?:binary|decimal) )?numbers?|multiples of|numbers? divisible by)\b"
+_ENDS_IN_A_SYMBOL = r"(?:^| )(?:\u00a7\d+\u00a7|[0-9]+|[abc]+|[a-z]|zeroe?|one)(?:'?s)?$"
 _NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|hexadecimal|hex) (?:number|multiple)"
                 r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
 _QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
@@ -917,7 +938,8 @@ def _join(atoms: List[Atom], operator: str, parser: _Clause) -> List[Atom]:
                 # "... but not the substring 00" is not "does not start with 00"
                 if atom.noun and (atom.noun != previous.noun or atom.negated or atom.noun.startswith("sub")):
                     _which_verb(atom)
-                if atom.negated and (operator != "AND" or atom.article or len(out) != 1
+                # "never 11" also reads as "at no point", which is not what "not 11" narrows
+                if atom.negated and (atom.never or operator != "AND" or atom.article or len(out) != 1
                                      or not _narrows(previous, atom.pattern)):
                     _which_verb(atom)
                 if operator == "AND" and not atom.negated:
@@ -1087,6 +1109,17 @@ def _spec(atom: Atom, alphabet: List[str]) -> LogicSpec:
     return negate(bounds[0] if len(bounds) == 1 else node("AND", children=bounds))
 
 
+# "non-empty strings with ..." and "strings of odd length that ..." state two conditions
+# on the same strings. Only at the very start: after a "not" the meaning differs.
+_MORE = r"(?=(?:that|which|with|containing|starting|ending|beginning|having|of)\b)"
+_BOTH_CONDITIONS = (
+    (rf"^((?:(?:all|the|only) )*)non-?empty ((?:(?:binary|ternary|decimal|hexadecimal|hex) )?(?:strings?|words?)) {_MORE}",
+     r"\1\2 of length at least 1 and "),
+    (rf"^((?:(?:all|the|only) )*(?:(?:binary|ternary|decimal|hexadecimal|hex) )?(?:strings?|words?) of "
+     rf"(?:even|odd) length),? {_MORE}", r"\1 and "),
+)
+
+
 def parse_prompt(prompt: str) -> LogicSpec:
     """
     Turn a request into a LogicSpec.
@@ -1114,6 +1147,11 @@ def parse_prompt(prompt: str) -> LogicSpec:
         _fail(_AMBIGUOUS_ONLY)
     if lead["only_first"] or lead["only"]:
         _check_only(body)
+
+    # not beside an "or": there is no settled way to group the two
+    if not re.search(r"\bor\b", body, re.I):
+        for pattern, rewritten in _BOTH_CONDITIONS:
+            body = _sub(pattern, rewritten, body)
 
     _check_not_regular(body)
     if re.search(r",", body):
