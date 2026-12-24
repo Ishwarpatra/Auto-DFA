@@ -12,7 +12,7 @@ from starlette.responses import Response
 
 from core.machines import (
     CFG, NFA, PDA, ConversionError, MachineError, TuringMachine,
-    cfg_to_pda, regex_to_nfa, subset_construction,
+    cfg_to_pda, minimal_nfa, regex_to_nfa, subset_construction,
 )
 from core.machines.limits import MAX_WORD_LENGTH
 from core.machines.pda import AcceptBy
@@ -95,6 +95,11 @@ def _nfa_to_dfa(body: NFAInput) -> bytes:
     return json_bytes({**result, "dfa": result["dfa"].model_dump()})
 
 
+def _nfa_minimise(body: NFAInput) -> bytes:
+    result = minimal_nfa(body.nfa)
+    return json_bytes({**result, "nfa": result["nfa"].model_dump()})
+
+
 def _regex_to_nfa(body: RegexInput) -> bytes:
     result = regex_to_nfa(body.regex)
     return json_bytes({**result, "nfa": result["nfa"].model_dump()})
@@ -129,6 +134,13 @@ async def nfa_run(request: Request, body: NFARun):
 async def nfa_to_dfa(request: Request, body: NFAInput):
     """Subset construction, with every step."""
     return await _answer(_nfa_to_dfa, body)
+
+
+@router.post("/nfa/minimise")
+@rate_limit
+async def nfa_minimise(request: Request, body: NFAInput):
+    """An NFA with the fewest possible states for the same language."""
+    return await _answer(_nfa_minimise, body)
 
 
 @router.post("/regex/to-nfa")

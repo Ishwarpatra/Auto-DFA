@@ -110,5 +110,11 @@ MAX_PARSE_WORK = 3_000_000  # about a second to fill the table of spans
 MAX_TREE_WORK = 2_000_000   # and less than that again to read a parse tree from it
 MAX_TREE_NODES = 2000
 
+# Smallest NFA: the search grows exponentially, so it is for small languages only.
+MAX_MINIMAL_DFA = 12        # states of the smallest DFA, not counting the dead one
+MAX_UNIVERSAL_STATES = 400  # states the smallest NFA can be chosen from
+MAX_MINIMAL_WORK = 3_000_000  # about a second or two of searching
+MAX_TIDY_WORK = 1_000_000     # for removing arrows from the answer
+
 # Turing machines
 MAX_TAPE_SYMBOLS = 50       # the input symbols, the blank and some markers
