@@ -1,0 +1,28 @@
+{
+ "kind": "textbook",
+ "set": "tune",
+ "dfa": {
+  "states": [
+   "s0",
+   "s1",
+   "s2"
+  ],
+  "alphabet": [
+   "a",
+   "b"
+  ],
+  "start_state": "s0",
+  "accept_states": [
+   "s2"
+  ],
+  "transitions": {
+   "s0": {
+    "a": "s1"
+   },
+   "s1": {
+    "b": "s2"
+   },
+   "s2": {}
+  }
+ }
+}

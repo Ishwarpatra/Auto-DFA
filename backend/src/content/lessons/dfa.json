@@ -1,0 +1,184 @@
+[
+  {
+    "id": "dfa-basics",
+    "topic": "dfa",
+    "title": "Deterministic finite automata",
+    "reviewed": false,
+    "blocks": [
+      {
+        "heading": "Strings and languages"
+      },
+      {
+        "text": "An alphabet is a finite, non-empty set of symbols, for example {0, 1}. A string over an alphabet is a finite sequence of its symbols. The empty string, written ε, has no symbols, so its length is 0. A language over an alphabet is a set of strings over that alphabet.",
+        "claims": [
+          "dfa-01",
+          "dfa-02",
+          "dfa-03",
+          "dfa-04"
+        ]
+      },
+      {
+        "heading": "What a DFA is"
+      },
+      {
+        "text": "A deterministic finite automaton (DFA) has a finite set of states, an alphabet, a transition function, one start state and a set of accepting states. The transition function gives exactly one next state for every state and symbol. Some books let a DFA diagram leave arrows out and read a missing arrow as rejection, but the exercises here ask for every arrow.",
+        "claims": [
+          "dfa-05",
+          "dfa-06",
+          "dfa-07"
+        ]
+      },
+      {
+        "text": "A DFA starts in the start state and reads a string one symbol at a time, from left to right, following one arrow for each symbol. It accepts the string if it is in an accepting state after the last symbol, and otherwise it rejects the string. So a DFA accepts the empty string exactly when its start state is accepting. The language of a DFA is the set of all strings it accepts. A language is called regular if some DFA accepts exactly that language.",
+        "claims": [
+          "dfa-08",
+          "dfa-09",
+          "dfa-10",
+          "dfa-11",
+          "dfa-12"
+        ]
+      },
+      {
+        "heading": "How to design one"
+      },
+      {
+        "text": "First write a few strings that are in the language and a few that are not. Then ask what the machine must remember about the symbols it has already read. Make one state for each thing worth remembering, and write down what each state means. For each state and symbol, ask: I know this, I have just read that, so what do I know now?",
+        "claims": [
+          "dfa-13",
+          "dfa-14",
+          "dfa-15",
+          "dfa-16"
+        ]
+      },
+      {
+        "heading": "Worked example: strings that contain 10"
+      },
+      {
+        "text": "Here the machine must remember whether 10 has appeared, and if it has not, whether the last symbol was 1.",
+        "claims": [
+          "dfa-17"
+        ]
+      },
+      {
+        "example": {
+          "logic_type": "CONTAINS",
+          "target": "10",
+          "alphabet": [
+            "0",
+            "1"
+          ]
+        }
+      },
+      {
+        "heading": "Trap states"
+      },
+      {
+        "text": "A trap state, also called a dead state, is a non-accepting state whose arrows all lead back to itself. Once a DFA has entered a trap state it cannot accept, whatever it reads next. In the next example, a string whose first symbol is 0, or whose second symbol is 1, can never begin with 10 however it goes on, so the machine needs a trap state.",
+        "claims": [
+          "dfa-18",
+          "dfa-19",
+          "dfa-20"
+        ]
+      },
+      {
+        "example": {
+          "logic_type": "STARTS_WITH",
+          "target": "10",
+          "alphabet": [
+            "0",
+            "1"
+          ]
+        }
+      },
+      {
+        "heading": "Counting with a fixed number of states"
+      },
+      {
+        "text": "A DFA has only finitely many states, so it cannot keep an exact count that grows without limit. It can still remember whether a count is even or odd, because that takes only two values.",
+        "claims": [
+          "dfa-21",
+          "dfa-22"
+        ]
+      },
+      {
+        "example": {
+          "logic_type": "ODD_COUNT",
+          "target": "0",
+          "alphabet": [
+            "0",
+            "1"
+          ]
+        }
+      },
+      {
+        "heading": "Test your machine"
+      },
+      {
+        "text": "Try the machine on strings inside the language and outside it, including the empty string. Passing some tests does not prove a machine right, so the exercises here compare your machine with a correct one on strings of every length.",
+        "claims": [
+          "dfa-23",
+          "dfa-24"
+        ]
+      },
+      {
+        "machine": {
+          "states": [
+            "q0",
+            "q1",
+            "q2"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "q0",
+          "accept_states": [
+            "q2"
+          ],
+          "transitions": {
+            "q0": {
+              "0": "q0",
+              "1": "q1"
+            },
+            "q1": {
+              "0": "q2",
+              "1": "q1"
+            },
+            "q2": {
+              "0": "q0",
+              "1": "q1"
+            }
+          }
+        },
+        "strings": [
+          {
+            "word": "10",
+            "accepted": true
+          },
+          {
+            "word": "0110",
+            "accepted": true
+          },
+          {
+            "word": "",
+            "accepted": false
+          },
+          {
+            "word": "1",
+            "accepted": false
+          },
+          {
+            "word": "101",
+            "accepted": false
+          }
+        ]
+      },
+      {
+        "text": "The machine above accepts the strings of 0s and 1s that end with 10.",
+        "claims": [
+          "dfa-25"
+        ]
+      }
+    ]
+  }
+]

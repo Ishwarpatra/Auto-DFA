@@ -178,7 +178,7 @@ class TestBodySizeLimit:
             vision.return_value.process_image.side_effect = ValueError("unreadable")
             response = client.post(
                 "/reverse-engineer",
-                files={"file": ("d.png", b"x" * 500_000, "image/png")},
+                files={"file": ("d.png", b"\x89PNG\r\n\x1a\n" + b"x" * 500_000, "image/png")},
             )
         assert response.status_code == 422
 
@@ -373,7 +373,7 @@ def _request_for(path):
     if path == "/oracle/verify":
         return {"json": _oracle()}
     if path == "/reverse-engineer":
-        return {"files": {"file": ("d.png", b"png", "image/png")}}
+        return {"files": {"file": ("d.png", b"\x89PNG\r\n\x1a\n", "image/png")}}
     return {"json": {"prompt": "ends with 1"}}
 
 
@@ -528,14 +528,13 @@ def slow_dump(system):
 
 @pytest.fixture
 def diagram_reader():
-    """Vision and describer agents that succeed."""
+    """A vision agent that succeeds."""
     dfa = DFA(
         states=["q0"], alphabet=["0"], transitions={"q0": {"0": "q0"}},
         start_state="q0", accept_states=["q0"],
     )
-    with patch("web.routers.reverse.VisionAgent") as vision, patch("web.routers.reverse.DescriberAgent") as describer:
+    with patch("web.routers.reverse.VisionAgent") as vision:
         vision.return_value.process_image.return_value = dfa
-        describer.return_value.describe.return_value = "Accepts every string of 0s."
         yield
 
 

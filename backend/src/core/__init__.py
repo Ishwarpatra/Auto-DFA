@@ -29,7 +29,7 @@ from .pattern_parser import (
 )
 
 from .grammar import GrammarBuilder
-from .vision import VisionAgent, DescriberAgent
+from .vision import VisionAgent
 
 __all__ = [
     # Oracle
@@ -54,5 +54,4 @@ __all__ = [
     # Grammar & Reverse Engineering
     "GrammarBuilder",
     "VisionAgent",
-    "DescriberAgent",
 ]

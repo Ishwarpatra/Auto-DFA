@@ -1,0 +1,68 @@
+{
+ "contains-01": {
+  "prompt": "contains '01'",
+  "grammar": "Start symbol: S\nProductions:\n  S -> 0A | 1S\n  A -> 0A | 1B\n  B -> 0B | 1B | \u03b5",
+  "dfa": {
+   "states": [
+    "q0",
+    "q1",
+    "q2"
+   ],
+   "alphabet": [
+    "0",
+    "1"
+   ],
+   "transitions": {
+    "q0": {
+     "0": "q1",
+     "1": "q0"
+    },
+    "q1": {
+     "0": "q1",
+     "1": "q2"
+    },
+    "q2": {
+     "0": "q2",
+     "1": "q2"
+    }
+   },
+   "start_state": "q0",
+   "accept_states": [
+    "q2"
+   ]
+  }
+ },
+ "toy-name": {
+  "prompt": "starts with 'a' over {a,1}",
+  "grammar": "Start symbol: S\nProductions:\n  S -> 1B | aA\n  A -> 1A | aA | \u03b5\n  B -> 1B | aB",
+  "dfa": {
+   "states": [
+    "q0",
+    "q1",
+    "q_dead"
+   ],
+   "alphabet": [
+    "1",
+    "a"
+   ],
+   "transitions": {
+    "q0": {
+     "1": "q_dead",
+     "a": "q1"
+    },
+    "q1": {
+     "1": "q1",
+     "a": "q1"
+    },
+    "q_dead": {
+     "1": "q_dead",
+     "a": "q_dead"
+    }
+   },
+   "start_state": "q0",
+   "accept_states": [
+    "q1"
+   ]
+  }
+ }
+}

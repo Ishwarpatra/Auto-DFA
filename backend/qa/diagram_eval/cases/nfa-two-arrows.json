@@ -1,0 +1,6 @@
+{
+ "kind": "refuse",
+ "set": "tune",
+ "expect": "refused",
+ "why": "two arrows for 'a' leave q0"
+}

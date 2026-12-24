@@ -1,0 +1,6 @@
+{
+ "kind": "refuse",
+ "set": "tune",
+ "expect": "refused",
+ "why": "no start arrow is drawn"
+}

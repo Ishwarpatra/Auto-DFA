@@ -37,7 +37,7 @@ from main import DFAGeneratorSystem
 from web import security
 from web.errors import is_development
 from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS
-from web.routers import export, generate, health, machines, oracle, reverse
+from web.routers import export, generate, health, machines, oracle, reverse, teaching
 from web.security import limiter
 
 
@@ -128,6 +128,7 @@ app.include_router(health.router)
 app.include_router(generate.router)
 app.include_router(export.router)
 app.include_router(reverse.router)
+app.include_router(teaching.router)
 
 
 @app.get("/")
@@ -141,6 +142,7 @@ async def root():
             "/health": "Health check (GET)",
             "/generate": "Generate DFA from prompt (POST)",
             "/reverse-engineer": "Reverse engineer DFA from image diagram (POST)",
+            "/reverse-engineer/confirm": "Confirm the arrows read from an image and get the DFA (POST)",
             "/export/json": "Export DFA as JSON file (POST)",
             "/export/dot": "Export DFA as Graphviz DOT file (POST)",
             "/oracle/verify": "Oracle truth verification (POST)",
@@ -150,7 +152,13 @@ async def root():
             "/machines/cfg/run": "Whether a grammar generates a word (POST)",
             "/machines/cfg/to-pda": "Grammar to pushdown automaton (POST)",
             "/machines/pda/run": "Run a pushdown automaton on a word (POST)",
-            "/machines/tm/run": "Run a Turing machine on a word (POST)"
+            "/machines/tm/run": "Run a Turing machine on a word (POST)",
+            "/teaching/syllabi": "Topics by university (GET)",
+            "/teaching/lessons": "Lessons (GET)",
+            "/teaching/exercises": "Exercises, without answers (GET)",
+            "/teaching/mark": "Mark a submitted machine (POST)",
+            "/teaching/explain": "A checked DFA with its explanation (POST)",
+            "/teaching/minimise": "Minimisation steps (POST)"
         }
     }
 
