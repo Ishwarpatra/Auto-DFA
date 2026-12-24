@@ -70,8 +70,9 @@
   {
    "id": "type3-machine", "layer": "grammars", "title": "Type 3: regular grammar and finite automaton",
    "claims": [
-    "A regular grammar can use rules of the forms A -> aB, A -> a and A -> ε (right-linear).",
-    "Using only left-linear rules (A -> Ba, A -> a, A -> ε) also works. Mixing left-linear and right-linear rules can give a language that is not regular.",
+    "A regular grammar is either right-linear, with rules only of the forms A -> aB, A -> a and A -> ε, or left-linear, with rules only of the forms A -> Ba, A -> a and A -> ε.",
+    "Right-linear grammars generate exactly the regular languages, and so do left-linear grammars.",
+    "A grammar that mixes the two kinds of rule can generate a language that is not regular.",
     "DFAs, NFAs, NFAs with ε-moves and regular expressions describe exactly the regular languages."
    ],
    "topic": null, "example": "contains-01"

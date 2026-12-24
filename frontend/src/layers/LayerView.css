@@ -1,10 +1,20 @@
 /* The layer view. Every class starts with "layer-"; colours are those of index.css. */
 .layer-view {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  overflow: auto;
-  padding: 12px;
+  /* A box of no set height still scrolls itself, so the notice stays on screen. */
+  max-height: 100vh;
+  max-height: 100dvh;
   background: var(--bg-primary);
   overflow-wrap: anywhere;
+}
+
+.layer-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
   /* The details go beside the list when this box, not the window, is wide. */
   container-type: inline-size;
 }
@@ -17,6 +27,7 @@
 }
 
 .layer-review {
+  margin: 12px 12px 0;
   padding: 6px 10px;
   border: 1px solid var(--accent-warning);
   border-radius: 8px;
@@ -31,7 +42,9 @@
   margin-bottom: 12px;
 }
 
-.layer-view button {
+.layer-tabs button,
+.layer-item,
+.layer-action {
   min-height: 40px;
   padding: 8px 12px;
   border: 1px solid var(--border-color);
@@ -43,8 +56,8 @@
   cursor: pointer;
 }
 
-.layer-view .layer-tabs button[aria-pressed="true"],
-.layer-view .layer-item[aria-pressed="true"] {
+.layer-tabs button[aria-pressed="true"],
+.layer-item[aria-pressed="true"] {
   border: 2px solid var(--accent-text);
   font-weight: 700;
 }

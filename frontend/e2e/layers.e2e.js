@@ -99,7 +99,7 @@ function findHidden() {
   return [...new Set(problems)];
 }
 
-const sidewaysOverflow = () => [document.documentElement, document.querySelector(".layer-view")]
+const sidewaysOverflow = () => [document.documentElement, ...document.querySelectorAll(".layer-view, .layer-scroll")]
   .filter((el) => el.scrollWidth > el.clientWidth + 1)
   .map((el) => `${el.tagName}.${el.className} is ${el.scrollWidth} wide in ${el.clientWidth}`);
 
@@ -219,4 +219,94 @@ describe("working the view", () => {
     await page.keyboard.press("Enter");
     assert.equal(await page.textContent(".layer-panel h3"), "Context-free languages (Type 2)");
   });
+});
+
+// Whether the whole of an element is in the window, and where its top is.
+const onScreen = (page, selector) => page.evaluate((one) => {
+  const r = document.querySelector(one).getBoundingClientRect();
+  return { whole: r.top >= -1 && r.bottom <= window.innerHeight + 1, top: r.top };
+}, selector);
+
+test("opening an item scrolls the view's own box, never the host around it", async (t) => {
+  const page = await openPage({ width: 1280, height: 700 });
+  t.after(() => page.close());
+  // A host with a header, and the view in a narrow box below it that does not quite fit.
+  await page.evaluate(() => {
+    const header = document.createElement("header");
+    header.style.height = "80px";
+    const view = document.querySelector(".layer-view");
+    view.before(header);
+    Object.assign(view.style, { width: "500px", height: "700px" });
+  });
+  // dispatchEvent, so that the test itself scrolls nothing.
+  await page.locator('[data-item="regular"]').dispatchEvent("click");
+  await page.waitForSelector(".layer-panel h3");
+  assert.deepEqual(await page.evaluate(() => [
+    document.getElementById("root").scrollTop, document.body.scrollTop, window.scrollY,
+  ]), [0, 0, 0], "the host was scrolled");
+  const { top } = await onScreen(page, ".layer-panel h3");
+  assert.ok(top > 80 && top < 450, `the details were not brought into view: ${top}`);
+});
+
+describe("on a phone, with the details below the list", () => {
+  let page;
+  before(async () => { page = await openPage(VIEWPORTS.phone, "?item=lexical"); });
+  after(async () => { await page?.close(); });
+
+  test("the review notice stays on screen", async () => {
+    assert.ok((await onScreen(page, ".layer-panel h3")).top < VIEWPORTS.phone.height / 2, "lexical is shown");
+    assert.ok((await onScreen(page, ".layer-review")).whole, "after loading with an item");
+    await page.click('[data-item="syntax"]');
+    assert.ok((await onScreen(page, ".layer-review")).whole, "after opening an item");
+  });
+
+  test("the keyboard follows to the details", async () => {
+    await page.click('[data-layer="classes"]');
+    await page.focus('[data-item="regular"]');
+    await page.keyboard.press("Enter");
+    const focused = () => page.evaluate(() => ({
+      tag: document.activeElement.tagName,
+      inDetails: Boolean(document.activeElement.closest(".layer-panel")),
+    }));
+    assert.deepEqual(await focused(), { tag: "H3", inDetails: true });
+    assert.ok((await onScreen(page, ".layer-panel h3")).whole);
+    await page.keyboard.press("Tab");
+    assert.ok((await focused()).inDetails, "the next Tab left the details");
+  });
+
+  test("tapping the selected item again brings its details back", async () => {
+    await page.click('[data-layer="classes"]');
+    await page.click('[data-item="regular"]');
+    const shown = (await onScreen(page, ".layer-panel h3")).top;
+    await page.evaluate(() => { document.querySelector(".layer-scroll").scrollTop = 0; });
+    await page.locator('[data-item="regular"]').dispatchEvent("click");
+    await page.waitForFunction((want) => Math.abs(document.querySelector(".layer-panel h3").getBoundingClientRect().top - want) < 2,
+      shown, { timeout: 3000 });
+    assert.deepEqual(page.problems, []);
+  });
+});
+
+test("on a wide screen the focus stays on the chosen item", async (t) => {
+  const page = await openPage(VIEWPORTS.desktop);
+  t.after(() => page.close());
+  await page.focus('[data-item="regular"]');
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.item), "regular");
+});
+
+test("the view leaves the diagram's zoom buttons as the app styles them", async (t) => {
+  const page = await openPage(VIEWPORTS.desktop, "?item=regular");
+  t.after(() => page.close());
+  await drawn(page, examples["contains-01"]);
+  const [inView, inApp] = await page.evaluate(() => {
+    const reference = document.body.appendChild(document.createElement("div"));
+    reference.className = "zoom-controls";
+    reference.innerHTML = "<button>+</button>";
+    return [".layer-view .zoom-controls button", "body > .zoom-controls button"].map((selector) => {
+      const style = getComputedStyle(document.querySelector(selector));
+      return ["fontSize", "borderRadius", "paddingTop", "paddingLeft", "width", "height", "minHeight", "textAlign"]
+        .map((name) => `${name}: ${style[name]}`);
+    });
+  });
+  assert.deepEqual(inView, inApp);
 });

@@ -43,11 +43,15 @@ const fingerprint = ({ layers, items, exampleNotes }, shown) =>
 function reviewProblem(pages, shown) {
   const { date, fingerprint: signed } = pages.review;
   if (date === null) return signed === null ? null : "a fingerprint without a review date";
-  return signed === fingerprint(pages, shown) ? null : "marked reviewed, but changed since (or never fingerprinted)";
+  const current = fingerprint(pages, shown);
+  return signed === current ? null : "marked reviewed, but the recorded fingerprint is not that of this text. " +
+    `If the teacher checked exactly this text, record "fingerprint": "${current}" in layers.json; ` +
+    "if it changed after the check, it must be checked again.";
 }
 
 test("text marked reviewed has not changed since", () => {
-  assert.equal(reviewProblem(content, examples), null);
+  const problem = reviewProblem(content, examples);
+  assert.ok(!problem, problem);
 });
 
 test("the review check notices a change after sign-off", () => {
@@ -63,7 +67,18 @@ test("the review check notices a change after sign-off", () => {
   otherMachine["contains-01"].dfa.accept_states = ["q0"];
   assert.ok(reviewProblem(signed, otherMachine));
 
-  assert.ok(reviewProblem({ ...content, review: { date: "2000-01-01", fingerprint: null } }, examples));
+  const unsigned = { ...content, review: { date: "2000-01-01", fingerprint: null } };
+  assert.ok(reviewProblem(unsigned, examples));
+});
+
+test("a failed review check says which value to record", () => {
+  const unsigned = { ...content, review: { date: "2000-01-01", fingerprint: null } };
+  assert.ok(reviewProblem(unsigned, examples).includes(`"fingerprint": "${fingerprint(content, examples)}"`));
+});
+
+test("the text says which grammars give exactly the regular languages", () => {
+  const claims = item("type3-machine").claims.join(" ");
+  assert.match(claims, /Right-linear grammars generate exactly the regular languages, and so do left-linear grammars\./);
 });
 
 test("the four layers each have items, and every item belongs to one", () => {
@@ -113,11 +128,11 @@ test("the language classes are nested, the largest outside", () => {
 
 test("the host can choose the item to open first, and an unknown one is ignored", () => {
   const opened = view({ initialItem: "lexical" });
-  assert.match(opened, /<h3>1\. Lexical analysis<\/h3>/);
+  assert.match(opened, /<h3 tabindex="-1">1\. Lexical analysis<\/h3>/);
   assert.match(opened, /data-item="syntax"/);
   const unknown = view({ initialItem: "nothing-of-the-kind" });
   assert.match(unknown, /data-item="regular"/);
-  assert.doesNotMatch(unknown, /<h3>/);
+  assert.doesNotMatch(unknown, /<h3/);
 });
 
 test("the buttons that need the host are hidden without it", () => {
