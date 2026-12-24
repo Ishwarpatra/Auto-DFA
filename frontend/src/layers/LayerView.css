@@ -6,7 +6,7 @@
   /* A box of no set height still scrolls itself, so the notice stays on screen. */
   max-height: 100vh;
   max-height: 100dvh;
-  background: var(--bg-primary);
+  background: linear-gradient(to bottom, #12294f 0, var(--bg-primary) 360px);
   overflow-wrap: anywhere;
 }
 
@@ -14,7 +14,10 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 12px 12px;
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: 0 16px 24px;
   /* The details go beside the list when this box, not the window, is wide. */
   container-type: inline-size;
 }
@@ -26,11 +29,19 @@
   margin-bottom: 8px;
 }
 
+.layer-view h2,
+.layer-view h3,
+.layer-view h4 {
+  font-family: var(--font-pixel);
+}
+
 .layer-review {
-  margin: 12px 12px 0;
+  width: calc(100% - 32px);
+  max-width: 1088px;
+  margin: 12px auto;
   padding: 6px 10px;
   border: 1px solid var(--accent-warning);
-  border-radius: 8px;
+  border-radius: 2px;
   background: var(--bg-secondary);
   font-weight: 600;
 }
@@ -45,10 +56,10 @@
 .layer-tabs button,
 .layer-item,
 .layer-action {
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border: 2px solid var(--border-strong);
+  border-radius: 2px;
   background: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
@@ -58,7 +69,8 @@
 
 .layer-tabs button[aria-pressed="true"],
 .layer-item[aria-pressed="true"] {
-  border: 2px solid var(--accent-text);
+  border-color: var(--accent-primary);
+  background: var(--bg-raised);
   font-weight: 700;
 }
 
@@ -79,7 +91,7 @@
   margin-top: 8px;
   padding: 8px;
   border: 2px solid var(--text-muted);
-  border-radius: 12px;
+  border-radius: 2px;
   background: var(--bg-secondary);
 }
 
@@ -96,10 +108,11 @@
 }
 
 .layer-panel {
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
+  padding: 16px;
+  border: 2px solid var(--border-color);
+  border-radius: 2px;
   background: var(--bg-secondary);
+  box-shadow: var(--pixel-shadow);
 }
 
 .layer-later {
@@ -112,14 +125,14 @@
   height: 340px;
   margin-bottom: 12px;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 2px;
   overflow: hidden;
 }
 
 .layer-grammar {
   margin-bottom: 12px;
   padding: 10px;
-  border-radius: 8px;
+  border-radius: 2px;
   background: var(--bg-sidebar);
   white-space: pre-wrap;
 }

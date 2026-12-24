@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const css = read("./index.css");
-const appCss = read("./App.css");
+const appCss = read("./App.css") + read("./pages/pages.css");
 const colour = (name) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i"))[1];
 
 const luminance = (hex) =>
@@ -18,13 +18,13 @@ const contrast = (a, b) => {
   return (high + 0.05) / (low + 0.05);
 };
 
-test("E01 the green 'Valid: Yes' is readable on the white panel", () => {
-  const ratio = contrast(colour("accent-success"), "#ffffff");
+test("E01 the green 'Valid: Yes' is readable on the panel", () => {
+  const ratio = contrast(colour("accent-success"), colour("bg-secondary"));
   assert.ok(ratio >= 4.5, ratio.toFixed(2));
 });
 
 test("E05 muted text is readable on every background it is used on", () => {
-  for (const background of ["#ffffff", colour("bg-sidebar"), colour("bg-primary")]) {
+  for (const background of [colour("bg-secondary"), colour("bg-sidebar"), colour("bg-primary")]) {
     const ratio = contrast(colour("text-muted"), background);
     assert.ok(ratio >= 4.5, `${ratio.toFixed(2)} on ${background}`);
   }
@@ -32,6 +32,18 @@ test("E05 muted text is readable on every background it is used on", () => {
 
 test("E05 the muted hint is not faded further with opacity", () => {
   assert.doesNotMatch(appCss.match(/\.canvas-empty-hint\s*{[^}]*}/)[0], /opacity/);
+});
+
+test("text and control edges are readable on the dark panels", () => {
+  for (const background of [colour("bg-secondary"), colour("bg-sidebar"), colour("bg-primary")]) {
+    for (const name of ["text-primary", "text-secondary", "text-muted", "accent-text"]) {
+      const ratio = contrast(colour(name), background);
+      assert.ok(ratio >= 4.5, `${name} ${ratio.toFixed(2)} on ${background}`);
+    }
+    // the edge of a button or a field
+    const edge = contrast(colour("border-strong"), background);
+    assert.ok(edge >= 3, `border-strong ${edge.toFixed(2)} on ${background}`);
+  }
 });
 
 test("B08 the page loads nothing from other sites", () => {

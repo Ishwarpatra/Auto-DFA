@@ -64,10 +64,10 @@ def test_the_browser_fixtures_are_what_the_backend_returns():
 
 
 def test_every_quick_example_in_the_app_is_answered():
-    app = (FIXTURES.parents[1] / "src" / "components" / "PromptPanel.jsx").read_text(encoding="utf-8")
-    block = re.search(r"EXAMPLE_PROMPTS = \[(.*?)\];", app, re.S)
-    assert block, "the list of examples has moved"
-    examples = re.findall(r'"([^"]+)"', block[1])
+    app = (FIXTURES.parents[1] / "src" / "examples.js").read_text(encoding="utf-8")
+    groups = re.findall(r"prompts: \[(.*?)\]", app, re.S)
+    assert groups, "the list of examples has moved"
+    examples = [text for group in groups for text in re.findall(r'"([^"]+)"', group)]
     assert len(examples) >= 3
 
     from core.prompt_parser import parse_prompt

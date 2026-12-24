@@ -1,41 +1,37 @@
-/* frontend/src/index.css - Professional DFA Editor Theme */
+/* frontend/src/index.css - deep-sea theme: colours, type and base rules */
 
 :root {
-  /* Color Palette */
-  --bg-primary: #f5f5f5;
-  --bg-secondary: #ffffff;
-  --bg-sidebar: #fafafa;
-  --border-color: #e0e0e0;
-  --text-primary: #333333;   /* High-contrast primary text */
-  --text-secondary: #666666; /* Secondary body text */
-  --text-muted: #6b6b6b;     /* Muted labels, 4.5:1 or better on every background here */
+  color-scheme: dark;
 
-  /* Accent Colors */
-  --accent-primary: #4a90d9;   /* UI borders and graphic accents */
-  --accent-text: #2878c8;      /* High-contrast interactive text */
-  --accent-secondary: #e8eb35;
-  --accent-success: #1e7e46;
-  --accent-warning: #f39c12;
+  /* Water: navy, deeper as the number of the surface goes down */
+  --bg-primary: #081226;
+  --bg-secondary: #0e1b36;
+  --bg-sidebar: #0a1530;
+  --bg-raised: #15264d;
+  --border-color: #2a4474;   /* dividers only */
+  --border-strong: #6284bd;  /* the edge of anything that can be pressed or typed in */
+  --text-primary: #eef4ff;
+  --text-secondary: #c3d2ee;
+  --text-muted: #93a9d1;
 
-  /* Semantic feedback */
-  --error-bg: #fef2f2;
-  --error-border: #fecaca;
-  --error-text: #b91c1c;     /* Alert message text */
+  /* Accents: cyan leads, pink marks accepting, gold marks what is moving */
+  --accent-primary: #4de3ff;
+  --accent-text: #7fecff;
+  --accent-pink: #ff5d8f;
+  --signal: #ffd166;
+  --accent-success: #5fe3a1;
+  --accent-warning: #ffc857;
 
-  /* Node Colors */
-  --node-start: #7ec8e3;
-  --node-start-glow: rgba(63, 178, 219, 0.4);
-  --node-accept: #39cfda;
-  --node-accept-glow: rgba(30, 114, 240, 0.4);
-  --node-regular: #94a3b8;
+  --error-bg: #2b1020;
+  --error-border: #b34a6b;
+  --error-text: #ffc2d2;
 
-  /* Shadows */
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+  /* Panels stand off the water with a hard pixel shadow */
+  --pixel-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45);
 
-  /* Typography */
-  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  /* Monospace for names and controls, which echo tape and symbols; sans for reading */
+  --font-pixel: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   font-weight: 400;
@@ -63,13 +59,14 @@ body {
 #root {
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
 /* Scrollbar Styling */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -77,12 +74,11 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d1d5db;
-  border-radius: 3px;
+  background: var(--border-color);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: var(--border-strong);
 }
 
 /* Focus Styles */
@@ -91,9 +87,35 @@ body {
   outline-offset: 2px;
 }
 
-/* Smooth Transitions */
+a {
+  color: var(--accent-text);
+}
+
 button,
 input,
 textarea {
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* Every small button is the same pressable block */
+button {
+  font-family: var(--font-pixel);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (max-width: 768px) {
+  /* The page scrolls, so nothing is stuck below the fold */
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+  }
 }

@@ -1,14 +1,7 @@
 // The sidebar: the description of the DFA, the generate button and the examples.
+import { EXAMPLE_GROUPS } from "../examples";
 import { isSubmitShortcut } from "../shortcuts";
-
-// Example prompts for quick selection
-const EXAMPLE_PROMPTS = [
-  "ends with 'a'",
-  "contains '01'",
-  "starts with 'ab'",
-  "even number of 1s",
-  "divisible by 3",
-];
+import TopNav from "./TopNav";
 
 export default function PromptPanel({ prompt, loading, onPromptChange, onGenerate }) {
   const handleKeyPress = (e) => {
@@ -19,18 +12,12 @@ export default function PromptPanel({ prompt, loading, onPromptChange, onGenerat
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-header">
-        <div className="sidebar-logo">
-          <span className="sidebar-logo-icon">◊</span>
-          Auto-DFA
-        </div>
-        <div className="sidebar-subtitle">AI-Powered State Machine Generator</div>
-      </div>
+      <TopNav current="app" />
 
       <div className="sidebar-content">
         {/* Prompt Input */}
         <div className="prompt-section">
-          <label className="section-label" htmlFor="dfa-prompt">Describe Your DFA</label>
+          <label className="section-label" htmlFor="dfa-prompt">Describe a language</label>
           <textarea
             id="dfa-prompt"
             className="prompt-textarea"
@@ -48,34 +35,24 @@ export default function PromptPanel({ prompt, loading, onPromptChange, onGenerat
             onClick={onGenerate}
             disabled={loading || !prompt.trim()}
           >
-            {loading ? (
-              <>
-                <span className="generate-btn-icon">⟳</span>
-                Generating...
-              </>
-            ) : (
-              <>
-                <span className="generate-btn-icon">⚡</span>
-                Generate DFA
-              </>
-            )}
+            {loading ? "Generating..." : "Generate DFA"}
           </button>
         </div>
 
         {/* Quick Examples */}
         <div className="examples-section">
-          <div className="section-label">Quick Examples</div>
-          <div className="examples-list">
-            {EXAMPLE_PROMPTS.map((example, index) => (
-              <button
-                key={index}
-                className="example-chip"
-                onClick={() => onPromptChange(example)}
-              >
-                {example}
-              </button>
-            ))}
-          </div>
+          {EXAMPLE_GROUPS.map(({ kind, prompts }) => (
+            <div key={kind}>
+              <div className="section-label">{kind}</div>
+              <div className="examples-list">
+                {prompts.map((example) => (
+                  <button key={example} type="button" className="example-chip" onClick={() => onPromptChange(example)}>
+                    {example}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     </aside>

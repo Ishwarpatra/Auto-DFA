@@ -104,7 +104,9 @@ async function settle(page) {
 }
 
 async function show(page, prompt) {
-  await page.goto(url);
+  await page.goto(`${url}#/app`);
+  // The address may not change from the last call, so load the page afresh.
+  await page.reload();
   await page.fill("#dfa-prompt", prompt);
   await page.click(".generate-btn");
   await page.waitForSelector(".dfa-info");
