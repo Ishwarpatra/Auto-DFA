@@ -145,7 +145,19 @@ export function traced(edges, target) {
   };
 }
 
-function placeStates(dfa, radius, vertical) {
+// Ways to space the states, tried in turn until nothing hides anything else. A
+// wider drawing is smaller on screen, so the usual spacing is always tried first.
+// `stagger` shifts every other column, so a long arrow can pass between states.
+const SPACINGS = [
+  { along: 1, across: 1, stagger: 0 },
+  { along: 1, across: 1.5, stagger: 0 },
+  { along: 1.8, across: 1.8, stagger: 0 },
+  { along: 1.6, across: 1.8, stagger: 0.5 },
+  { along: 1, across: 2.2, stagger: 0.33 },
+  { along: 2.6, across: 2.6, stagger: 0.25 },
+];
+
+function placeStates(dfa, radius, vertical, spacing) {
   // Reading order also orders the states inside a column.
   const { rank, order } = readingOrder(dfa);
   const columns = new Map();
@@ -154,13 +166,13 @@ function placeStates(dfa, radius, vertical) {
     columns.get(rank.get(s)).push(s);
   }
 
-  const along = 2 * radius + (vertical ? 100 : 110);
-  const across = 2 * radius + (vertical ? 70 : 90);
+  const along = (2 * radius + (vertical ? 100 : 110)) * spacing.along;
+  const across = (2 * radius + (vertical ? 70 : 90)) * spacing.across;
   const positions = new Map();
   for (const [r, column] of columns) {
     column.forEach((s, i) => {
       const a = r * along;
-      const c = (i - (column.length - 1) / 2) * across;
+      const c = (i - (column.length - 1) / 2 + (r % 2 ? spacing.stagger : 0)) * across;
       positions.set(s, vertical ? { x: c, y: a } : { x: a, y: c });
     });
   }
@@ -290,10 +302,42 @@ function labelLines(symbols) {
   return lines;
 }
 
+// How many times something hides something else: a label on a state, on another
+// label or on an arrowhead, or an arrow through a state it does not connect.
+function countHidden({ nodes, edges }) {
+  const boxes = edges.map(({ label }) => boxAround(label.x, label.y, label.w, label.h));
+  let count = 0;
+  edges.forEach((edge, i) => {
+    const tip = edge.points[edge.points.length - 1];
+    for (const n of nodes) {
+      if (overlapArea(boxes[i], boxAround(n.x, n.y, 2 * n.r, 2 * n.r))) count++;
+      if (n.id !== edge.src && n.id !== edge.dest && edge.points.some((p) => Math.hypot(p.x - n.x, p.y - n.y) < n.r)) count++;
+    }
+    boxes.forEach((box, j) => {
+      if (j > i && overlapArea(boxes[i], box)) count++;
+      if (j !== i && tip.x > box.minX && tip.x < box.maxX && tip.y > box.minY && tip.y < box.maxY) count++;
+    });
+  });
+  return count;
+}
+
 export function layoutDiagram(dfa, { vertical = false } = {}) {
+  // A machine too large for the screen is only downloaded, and one try is slow enough.
+  const onScreen = dfa.states.length <= MAX_STATES && groupEdges(dfa.transitions).length <= MAX_ARROWS;
+  let best = null;
+  for (const spacing of onScreen ? SPACINGS : SPACINGS.slice(0, 1)) {
+    const layout = arrange(dfa, vertical, spacing);
+    const hidden = countHidden(layout);
+    if (!best || hidden < best.hidden) best = { layout, hidden };
+    if (!hidden) break;
+  }
+  return best.layout;
+}
+
+function arrange(dfa, vertical, spacing) {
   const longest = dfa.states.reduce((n, s) => Math.max(n, s.length), 0);
   const radius = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, longest * 5 + 10));
-  const positions = placeStates(dfa, radius, vertical);
+  const positions = placeStates(dfa, radius, vertical, spacing);
   const nodes = dfa.states.map((id) => ({
     id,
     ...positions.get(id),
