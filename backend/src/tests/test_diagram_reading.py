@@ -24,6 +24,7 @@ import core.providers
 from core.diagram_reading import check_machine, example_strings, image_type
 from core.models import DFA
 from core.providers import VisionProvider
+from core.teaching.compare import TooLarge
 from core.vision import VisionAgent
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"picture"
@@ -568,7 +569,8 @@ def test_the_report_says_what_was_not_measured(evaluate, tmp_path):
     cases = evaluate.load_cases(tmp_path)
     provider = Fake(WRONG_ACCEPT, reading())
     report = evaluate.report(evaluate.run(cases, VisionAgent(providers=[provider]), runs=1))
-    assert "same language: not measured" in report
+    assert "same language: 0 of 1 machines compared, 0 not measured" in report
+    assert "same language: 1 of 1 machines compared, 0 not measured" in report
     assert "app" in report and "textbook" in report
     assert "1 of 1" in report
 
@@ -811,3 +813,32 @@ def test_only_a_gap_the_picture_lacks_counts_as_flagged(evaluate, tmp_path, answ
     case(tmp_path, "one", answer)
     results = evaluate.run(evaluate.load_cases(tmp_path), VisionAgent(providers=[Fake(reply)]), runs=1)
     assert [r["outcome"] for r in results] == [outcome]
+
+
+RENAMED = reading(
+    states=["A", "B"], start_states=["A"], accept_states=["B"],
+    arrows=[arrow("A", "A", "0"), arrow("A", "B", "1"), arrow("B", "A", "0"), arrow("B", "B", "1")],
+)
+
+
+@pytest.mark.parametrize("answer,reply,same", [
+    (TRUTH, reading(), "yes"),
+    (TRUTH, RENAMED, "yes"),  # not exact, but the same strings
+    (TRUTH, WRONG_ACCEPT, "no"),
+    (TRUTH, GAP, "no"),  # a missing arrow rejects
+    (TRUTH, reading(states=["q0"], accept_states=[], arrows=[arrow("q0", "q0", "a")]), "not measured"),
+    (TRUTH, reading(start_states=[]), None),  # no machine, so there is no pair
+    (SHOULD_REFUSE, reading(), None),  # no right machine to compare with
+])
+def test_the_language_of_a_reading_is_compared_with_the_answer(evaluate, tmp_path, answer, reply, same):
+    case(tmp_path, "one", answer)
+    results = evaluate.run(evaluate.load_cases(tmp_path), VisionAgent(providers=[Fake(reply)]), runs=1)
+    assert [r["same_language"] for r in results] == [same]
+
+
+def test_a_pair_that_cannot_be_compared_is_never_the_same(evaluate, tmp_path):
+    case(tmp_path, "one", TRUTH)
+    with patch.object(evaluate, "find_difference", side_effect=TooLarge("too large")):
+        results = evaluate.run(evaluate.load_cases(tmp_path), VisionAgent(providers=[Fake(reading())]), runs=2)
+    assert [r["same_language"] for r in results] == ["not measured"] * 2
+    assert "same language: 0 of 0 machines compared, 2 not measured" in evaluate.report(results)

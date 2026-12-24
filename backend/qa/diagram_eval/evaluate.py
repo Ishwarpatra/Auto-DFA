@@ -21,6 +21,8 @@ from statistics import median
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from core.diagram_reading import DiagramRefused, image_type, missing_arrows  # noqa: E402
+from core.models import DFA  # noqa: E402
+from core.teaching.compare import find_difference  # noqa: E402
 from core.vision import ReaderUnavailable, VisionAgent  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"
@@ -59,23 +61,33 @@ def gaps(truth: dict) -> set:
     }
 
 
-def outcome(case: dict, agent: VisionAgent) -> str:
+def same_language(truth: dict, read: DFA) -> str:
+    """Whether both accept the same strings, of every length: "yes", "no" or "not measured"."""
+    try:
+        return "yes" if find_difference(DFA(**truth), read) is None else "no"
+    except ValueError:  # different alphabets, or too large: nothing is known
+        return "not measured"
+
+
+def outcome(case: dict, agent: VisionAgent) -> tuple:
+    """(outcome, same language). The second is None when there is no pair to compare."""
     data = case["image"].read_bytes()
     try:
         read = agent.process_image(base64.b64encode(data).decode("ascii"), image_type(data))
     except DiagramRefused as refusal:
         # Garbage is not a judgement about the picture, so it earns nothing on a "refuse" one.
-        return "unreadable reply" if refusal.problems[0]["code"] == "unreadable" else "refused"
+        return ("unreadable reply" if refusal.problems[0]["code"] == "unreadable" else "refused"), None
     except ReaderUnavailable:
-        return "no answer"
+        return "no answer", None
     # A "refuse" picture has no right machine.
     if "dfa" not in case:
-        return "silently wrong"
+        return "silently wrong", None
+    same = same_language(case["dfa"], read)
     if is_exact(read, case["dfa"]):
-        return "exact"
+        return "exact", same
     # A gap the picture has too warns nobody: the user expects to see it listed.
     listed = {(gap["state"], gap["symbol"]) for gap in missing_arrows(read)}
-    return "wrong, gaps listed" if listed - gaps(case["dfa"]) else "silently wrong"
+    return ("wrong, gaps listed" if listed - gaps(case["dfa"]) else "silently wrong"), same
 
 
 def run(cases: list, agent: VisionAgent, runs: int) -> list:
@@ -83,10 +95,10 @@ def run(cases: list, agent: VisionAgent, runs: int) -> list:
     for case in cases:
         for _ in range(runs):
             began = time.monotonic()
-            result = outcome(case, agent)
+            result, same = outcome(case, agent)
             results.append({
                 "name": case["name"], "kind": case["kind"], "set": case["set"],
-                "outcome": result, "seconds": time.monotonic() - began,
+                "outcome": result, "same_language": same, "seconds": time.monotonic() - began,
             })
     return results
 
@@ -101,10 +113,15 @@ def report(results: list) -> str:
             count = sum(r["outcome"] == name for r in answered)
             lines.append(f"  {name}: {count} of {len(answered)}")
         lines.append(f"  no answer (service down or too slow): {len(mine) - len(answered)} of {len(mine)}")
+        # Renamed states or a different shape can still accept the same strings.
+        pairs = [r["same_language"] for r in mine if r["same_language"] is not None]
+        if pairs:
+            unknown = pairs.count("not measured")
+            lines.append(
+                f"  same language: {pairs.count('yes')} of {len(pairs) - unknown} machines compared, "
+                f"{unknown} not measured"
+            )
         lines.append(f"  median time: {median(r['seconds'] for r in mine):.1f} s")
-    # Renamed states or a different shape can still accept the same strings. Comparing
-    # languages waits for core/teaching/compare.py, so it is not attempted here.
-    lines.append("same language: not measured")
     lines.append('A "refuse" picture is right when it is refused; any machine for it is wrong.')
     return "\n".join(lines)
 
@@ -129,7 +146,8 @@ def main(arguments=None) -> int:
     results = run(cases, agent, options.runs)
     if options.details:
         for r in results:
-            print(f"{r['name']}: {r['outcome']} ({r['seconds']:.1f} s)")
+            same = f", same language: {r['same_language']}" if r["same_language"] else ""
+            print(f"{r['name']}: {r['outcome']}{same} ({r['seconds']:.1f} s)")
     print(report(results))
     return 0
 
