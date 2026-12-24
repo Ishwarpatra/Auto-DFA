@@ -1,4 +1,4 @@
-// The calls to the /teaching endpoints. The screens that use them are not built yet.
+// The calls to the /teaching endpoints. The page uses only explainPrompt so far.
 import { errorMessage } from "./errors";
 
 // In production the web server forwards /api/ to the backend and removes the

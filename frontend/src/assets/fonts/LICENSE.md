@@ -5,4 +5,8 @@ and come unchanged from Google Fonts.
 - `CabinSketch-Bold.ttf`: Copyright 2011 The Cabin Project Authors, with Reserved
   Font Name "Cabin", "Cabin Sketch".
 
+The full licence, which has to travel with the fonts, is in
+[frontend/public/fonts-licence.txt](../../../public/fonts-licence.txt); the build
+copies it next to the app.
+
 They are kept here so that the app loads nothing from other sites.

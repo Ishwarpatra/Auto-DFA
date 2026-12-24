@@ -13,6 +13,17 @@ Auto-DFA is a tool for formal language theory and automata computation. It turns
 * **Separation of model and mathematics**: In the reverse pipeline the vision model only transcribes the picture. It builds no machine and writes no text that is shown.
 * **Composition and checking**: Combines conditions (AND/OR/NOT) by product construction, minimizes the combined machine by partition refinement, and marks a DFA valid only after comparing it with the parsed specification on strings of every length.
 * **Interactive Visualization**: Real-time SVG rendering with zoom, pan, touch gestures, and Graphviz DOT / JSON export formats.
+* **Running a string**: Step a string through the machine on the diagram, guess the verdict first, and read what each state remembers.
+* **Drawing by hand**: Draw a DFA, NFA, PDA or Turing machine and run a word through it.
+
+## The web page
+
+| Screen | Address | What it does |
+|---|---|---|
+| Front page | `#/` | A demo machine and the two ways in: type a sentence, or draw |
+| Type it | `#/app` | Builds the DFA for a sentence, shows how the sentence was read ("Read as"), and runs strings on it step by step |
+| Draw it | `#/draw` | Draws a DFA, NFA, PDA or Turing machine (up to 30 states and 8 symbols), runs a word, turns an NFA into a DFA and shrinks a DFA. It works in the browser only: nothing is sent to the server |
+| Language map | `#/map` | Layers of language classes. **Not yet checked by a teacher** |
 
 ---
 
@@ -99,9 +110,11 @@ Auto-DFA/
 └── frontend/                       # React + Vite client
     ├── e2e/                        # Browser tests
     └── src/
-        ├── App.jsx                 # Root component
-        ├── pages/GeneratorPage.jsx # Describe a language, see its DFA
-        ├── components/             # PromptPanel, Canvas, Diagram, TransitionList, ErrorBoundary
+        ├── App.jsx                 # Picks the screen from the address
+        ├── pages/                  # Landing, Generator, Draw and Map screens
+        ├── components/             # Diagram, Simulator, drawing board and other parts
+        ├── machines/               # The drawing screen's machines, run in the browser
+        ├── layers/                 # The language map
         ├── api/                    # Calls to the backend and their error messages
         ├── diagramLayout.js        # Where states, arrows and labels go
         ├── App.css                 # Component layout and styling
@@ -151,7 +164,7 @@ Then open `http://localhost:5173`. For image upload, first copy `.env.example` t
 
 **This setup is for one machine only.** It has no authentication, so the web page (5173) and the API (8000) are both published on `127.0.0.1` and other computers cannot reach them. Do not publish them more widely.
 
-**Setting `API_KEY` breaks the web page.** The API then refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`) that lack a matching `X-API-Key` header, and the page sends none, so every request from it gets 401. Compose therefore does not pass `API_KEY` to the containers. This stays so until it is decided how the page logs in.
+**Setting `API_KEY` breaks the web page.** The API then refuses protected requests (`/generate`, `/export/*`, `/reverse-engineer`, `/oracle/verify`, `/machines/*`, and `/teaching/mark`, `/teaching/explain` and `/teaching/minimise`) that lack a matching `X-API-Key` header, and the page sends none, so every request from it gets 401. Compose therefore does not pass `API_KEY` to the containers. This stays so until it is decided how the page logs in.
 
 ### Image upload
 
@@ -271,7 +284,7 @@ Send the machine back after checking it. No model is used.
 
 ### 3. Other endpoints
 
-`POST /export/json` and `/export/dot` take the same body as `/generate` and return a file. `POST /oracle/verify` says which of your strings satisfy a condition and gives example strings. `GET /health` reports whether the service started.
+`POST /teaching/explain` takes the body of `/generate` (and an optional `level`) and returns the DFA with an explanation in words; the web page uses it. `POST /export/json` and `/export/dot` take the same body as `/generate` and return a file. `POST /oracle/verify` says which of your strings satisfy a condition and gives example strings. `GET /health` reports whether the service started.
 
 ---
 
@@ -285,3 +298,11 @@ cd ../../frontend
 npm ci && npm run lint && npm test && npm run build
 npm run test:browser    # needs Chrome or Edge
 ```
+
+---
+
+## Licences
+
+The two fonts the web page uses are under the SIL Open Font License 1.1: see [frontend/public/fonts-licence.txt](frontend/public/fonts-licence.txt).
+
+The project itself has no licence file yet, so no right to copy, change or reuse the code is granted by this repository.
