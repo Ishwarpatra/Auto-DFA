@@ -53,7 +53,7 @@ class DiagramRefused(ValueError):
     """The picture does not give a DFA. The message and the problems are safe to show."""
 
     def __init__(self, problems: List[Problem]):
-        self.problems = problems[:MAX_PROBLEMS]
+        self.problems = problems
         super().__init__(self.problems[0]["message"])
 
 
@@ -134,7 +134,8 @@ def assemble(
 
     def report(code: str, **where: str) -> None:
         entry = problem(code, **{key: value[:MAX_NAME_LENGTH] for key, value in where.items()})
-        if entry not in found:
+        # Capped here too: a long input must not make this search itself slow.
+        if len(found) < MAX_PROBLEMS and entry not in found:
             found.append(entry)
 
     known = set(states)

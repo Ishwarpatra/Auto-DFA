@@ -546,6 +546,7 @@ GAP = reading(arrows=[arrow("q0", "q0", "0"), arrow("q0", "q1", "1"), arrow("q1"
     (TRUTH, ConnectionError("down"), "no answer"),
     (SHOULD_REFUSE, reading(start_states=[]), "refused"),
     (SHOULD_REFUSE, reading(), "silently wrong"),
+    (SHOULD_REFUSE, {"nonsense": True}, "unreadable reply"),
 ])
 def test_each_run_is_counted_once_and_honestly(evaluate, tmp_path, answer, reply, outcome):
     case(tmp_path, "one", answer)
@@ -595,3 +596,9 @@ def test_an_empty_list_of_providers_means_none(openai_library, monkeypatch):
     monkeypatch.setenv("OLLAMA_VISION_MODEL", "local-model")
     assert VisionAgent(providers=[]).providers == []
     assert len(VisionAgent().providers) == 1
+
+
+def test_a_long_list_of_faults_is_cut_short():
+    response = confirm(machine(accept_states=[f"ghost{i}" for i in range(2000)]))
+    assert response.status_code == 422
+    assert len(response.json()["detail"]["problems"]) == 20

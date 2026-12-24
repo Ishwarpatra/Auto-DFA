@@ -24,7 +24,7 @@ from core.diagram_reading import DiagramRefused, image_type, missing_arrows  # n
 from core.vision import ReaderUnavailable, VisionAgent  # noqa: E402
 
 CASES = Path(__file__).resolve().parent / "cases"
-OUTCOMES = ["exact", "refused", "silently wrong", "wrong, gaps listed", "no answer"]
+OUTCOMES = ["exact", "refused", "unreadable reply", "silently wrong", "wrong, gaps listed", "no answer"]
 
 
 def load_cases(folder: Path) -> list:
@@ -53,8 +53,9 @@ def outcome(case: dict, agent: VisionAgent) -> str:
     data = case["image"].read_bytes()
     try:
         read = agent.process_image(base64.b64encode(data).decode("ascii"), image_type(data))
-    except DiagramRefused:
-        return "refused"
+    except DiagramRefused as refusal:
+        # Garbage is not a judgement about the picture, so it earns nothing on a "refuse" one.
+        return "unreadable reply" if refusal.problems[0]["code"] == "unreadable" else "refused"
     except ReaderUnavailable:
         return "no answer"
     # A "refuse" picture has no right machine.
