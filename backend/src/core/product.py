@@ -1,119 +1,82 @@
 from typing import List, Dict
 from .models import DFA
 
+def _unused_name(base: str, taken) -> str:
+    """base, or base with a suffix, so that it does not collide with an existing state."""
+    name, i = base, 1
+    while name in taken:
+        name, i = f"{base}{i}", i + 1
+    return name
+
+
 class ProductConstructionEngine:
     def minimize(self, dfa: DFA) -> DFA:
         """
-        Minimal Myhill-Nerode-like DFA minimization.
-        Merges equivalent states to simplify the machine.
+        Minimal complete DFA for the same language (partition refinement).
+
+        Missing transitions are first made explicit, so that "no transition" and
+        "a state that can never accept" are recognised as the same thing.
         """
         if not dfa.states: return dfa
-        
+        dfa = self.complete_dfa(dfa)
+
         # 1. Remove unreachable states
         reachable = {dfa.start_state}
         queue = [dfa.start_state]
         while queue:
-            s = queue.pop(0)
+            s = queue.pop()
             for char in dfa.alphabet:
-                nxt = dfa.transitions.get(s, {}).get(char)
-                if nxt and nxt not in reachable:
+                nxt = dfa.transitions[s][char]
+                if nxt not in reachable:
                     reachable.add(nxt)
                     queue.append(nxt)
-        
-        relevant_states = sorted(list(reachable))
-        
-        # 2. Initial partitions: Accept vs Reject
+
+        relevant_states = sorted(reachable)
         accept_set = set(dfa.accept_states) & reachable
-        reject_set = set(relevant_states) - accept_set
-        
-        partitions = []
-        if accept_set: partitions.append(tuple(sorted(list(accept_set))))
-        if reject_set: partitions.append(tuple(sorted(list(reject_set))))
-        
-        def get_partition_idx(state):
-            for i, p in enumerate(partitions):
-                if state in p: return i
-            return -1
 
-        # 3. Refine partitions
-        changed = True
-        while changed:
-            changed = False
-            new_partitions = []
-            for p in partitions:
-                if len(p) <= 1:
-                    new_partitions.append(p)
-                    continue
-                
-                # Group states in this partition by their transition behaviors
-                split = {}
-                for s in p:
-                    # Key is the tuple of (partition_index_of_next_state) for each char
-                    behavior = []
-                    for char in dfa.alphabet:
-                        nxt = dfa.transitions.get(s, {}).get(char)
-                        behavior.append(get_partition_idx(nxt) if nxt else -1)
-                    behavior_key = tuple(behavior)
-                    if behavior_key not in split: split[behavior_key] = []
-                    split[behavior_key].append(s)
-                
-                if len(split) > 1:
-                    changed = True
-                    for group in split.values():
-                        new_partitions.append(tuple(sorted(group)))
-                else:
-                    new_partitions.append(p)
-            partitions = new_partitions
+        # 2. Start from accept / reject and split until nothing changes.
+        # Accepting states are numbered first.
+        block = {s: 0 if s in accept_set else 1 for s in relevant_states}
+        count = len(set(block.values()))
+        while True:
+            ids: Dict[tuple, int] = {}
+            refined = {}
+            for s in sorted(relevant_states, key=lambda s: block[s]):
+                signature = (block[s], tuple(block[dfa.transitions[s][c]] for c in dfa.alphabet))
+                refined[s] = ids.setdefault(signature, len(ids))
+            block = refined
+            if len(ids) == count:
+                break
+            count = len(ids)
 
-        # 4. Reconstruct minimized DFA
-        state_map = {} # old_state -> new_representative
-        new_states = []
-        new_accept_states = []
-        new_start_state = ""
-        
+        partitions: List[List[str]] = [[] for _ in range(count)]
+        for s in relevant_states:
+            partitions[block[s]].append(s)
+
+        # 3. Reconstruct minimized DFA
+        names = []
         for i, p in enumerate(partitions):
             rep = p[0]
-            # Rename representative if it's a "dead" sink
-            is_dead = True
-            if rep in accept_set:
-                is_dead = False
-            else:
-                for char in dfa.alphabet:
-                    nxt = dfa.transitions.get(rep, {}).get(char)
-                    if nxt and get_partition_idx(nxt) != i:
-                        is_dead = False
-                        break
-            
-            new_name = "dead" if is_dead and len(partitions) > 1 else f"s{i}"
-            # Preserve original start state name if it's the only one in partition
-            if dfa.start_state in p:
-                if dfa.start_state.startswith("q"):
-                   new_name = dfa.start_state # Try to keep q0 if possible
-                new_start_state = new_name
-            
-            new_states.append(new_name)
-            if rep in accept_set:
-                new_accept_states.append(new_name)
-            
-            for s in p:
-                state_map[s] = new_name
+            # A reject state that only leads to itself is the "dead" sink
+            is_dead = rep not in accept_set and all(block[dfa.transitions[rep][c]] == i for c in dfa.alphabet)
+            name = "dead" if is_dead and count > 1 else f"s{i}"
+            # Preserve the original start state name if it looks like q0
+            if dfa.start_state in p and dfa.start_state.startswith("q"):
+                name = dfa.start_state
+            names.append(name)
 
-        new_transitions = {s: {} for s in new_states}
-        for i, p in enumerate(partitions):
-            rep = p[0]
-            curr_new = state_map[rep]
-            for char in dfa.alphabet:
-                old_nxt = dfa.transitions.get(rep, {}).get(char)
-                if old_nxt:
-                    new_transitions[curr_new][char] = state_map[old_nxt]
+        new_transitions = {
+            names[i]: {c: names[block[dfa.transitions[p[0]][c]]] for c in dfa.alphabet}
+            for i, p in enumerate(partitions)
+        }
 
         return DFA(
-            reasoning=dfa.reasoning + " (minimized)",
-            states=sorted(new_states),
+            reasoning=(dfa.reasoning or "") + " (minimized)",
+            states=sorted(names),
             alphabet=dfa.alphabet,
             transitions=new_transitions,
-            start_state=new_start_state,
-            accept_states=sorted(new_accept_states)
+            start_state=names[block[dfa.start_state]],
+            accept_states=sorted(names[i] for i, p in enumerate(partitions) if p[0] in accept_set)
         )
 
     def combine(self, dfa1: DFA, dfa2: DFA, operation: str) -> DFA:
@@ -123,55 +86,43 @@ class ProductConstructionEngine:
         if set(dfa1.alphabet) != set(dfa2.alphabet):
             raise ValueError(f"Alphabet Mismatch: {dfa1.alphabet} vs {dfa2.alphabet}")
         alphabet = sorted(dfa1.alphabet)
+        dfa1, dfa2 = self.complete_dfa(dfa1), self.complete_dfa(dfa2)
 
         # 2. Generate Product States
-        new_states = []
-        new_transitions = {}
-        new_accept_states = []
-        
         start_node = (dfa1.start_state, dfa2.start_state)
+        names = {start_node: f"{start_node[0]}|{start_node[1]}"}
+        taken = set(names.values())
         queue = [start_node]
-        visited = {start_node}
-        
-        def get_name(s1, s2): return f"{s1}|{s2}"
+        new_transitions: Dict[str, Dict[str, str]] = {}
+        new_accept_states = []
 
         while queue:
-            curr1, curr2 = queue.pop(0)
-            curr_name = get_name(curr1, curr2)
-            
-            if curr_name not in new_states: new_states.append(curr_name)
-            
+            node = queue.pop()
+            curr1, curr2 = node
+            curr_name = names[node]
+
             # Determine Acceptance
             accept1 = curr1 in dfa1.accept_states
             accept2 = curr2 in dfa2.accept_states
-            
-            is_accept = False
-            if operation == "AND": is_accept = accept1 and accept2
-            elif operation == "OR": is_accept = accept1 or accept2
-            
-            if is_accept and curr_name not in new_accept_states:
+            if (operation == "AND" and accept1 and accept2) or (operation == "OR" and (accept1 or accept2)):
                 new_accept_states.append(curr_name)
-            
+
             # Calculate Transitions
             new_transitions[curr_name] = {}
             for char in alphabet:
-                next1 = dfa1.transitions.get(curr1, {}).get(char, "q_dead")
-                next2 = dfa2.transitions.get(curr2, {}).get(char, "q_dead")
-                
-                next_node = (next1, next2)
-                next_name = get_name(next1, next2)
-                new_transitions[curr_name][char] = next_name
-
-                if next_node not in visited:
-                    visited.add(next_node)
+                next_node = (dfa1.transitions[curr1][char], dfa2.transitions[curr2][char])
+                if next_node not in names:
+                    names[next_node] = _unused_name(f"{next_node[0]}|{next_node[1]}", taken)
+                    taken.add(names[next_node])
                     queue.append(next_node)
-                    
+                new_transitions[curr_name][char] = names[next_node]
+
         raw_product = DFA(
             reasoning=f"Combined ({dfa1.reasoning}) {operation} ({dfa2.reasoning})",
-            states=sorted(new_states),
+            states=sorted(names.values()),
             alphabet=alphabet,
             transitions=new_transitions,
-            start_state=get_name(dfa1.start_state, dfa2.start_state),
+            start_state=names[start_node],
             accept_states=sorted(new_accept_states)
         )
 
@@ -205,8 +156,8 @@ class ProductConstructionEngine:
             return dfa  # Already complete
         
         # Add trap state
-        trap_state = "q_trap"
-        new_states = dfa.states + [trap_state] if trap_state not in dfa.states else dfa.states
+        trap_state = _unused_name("q_trap", set(dfa.states))
+        new_states = dfa.states + [trap_state]
         
         # Copy transitions and fill gaps
         new_transitions = {s: dict(dfa.transitions.get(s, {})) for s in dfa.states}
@@ -222,7 +173,7 @@ class ProductConstructionEngine:
         print(f"   -> [Complete] Added trap state for {sum(1 for s in new_states for sym in dfa.alphabet if new_transitions[s][sym] == trap_state)} missing transitions")
         
         return DFA(
-            reasoning=dfa.reasoning + " (completed)",
+            reasoning=dfa.reasoning + " (completed)",  # type: ignore[operator]  # reasoning is "" unless given
             states=sorted(new_states),
             alphabet=dfa.alphabet,
             transitions=new_transitions,

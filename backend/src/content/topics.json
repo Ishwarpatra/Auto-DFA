@@ -1,0 +1,82 @@
+[
+  {
+    "id": "dfa",
+    "title": "Deterministic finite automata (DFA)"
+  },
+  {
+    "id": "nfa",
+    "title": "NFA, epsilon moves and NFA to DFA"
+  },
+  {
+    "id": "minimisation",
+    "title": "Minimisation of DFA"
+  },
+  {
+    "id": "myhill_nerode",
+    "title": "Myhill-Nerode theorem"
+  },
+  {
+    "id": "moore_mealy",
+    "title": "Moore and Mealy machines"
+  },
+  {
+    "id": "regex",
+    "title": "Regular expressions and finite automata"
+  },
+  {
+    "id": "arden",
+    "title": "Arden's theorem"
+  },
+  {
+    "id": "state_elimination",
+    "title": "State elimination (automaton to regular expression)"
+  },
+  {
+    "id": "pumping_lemma",
+    "title": "Pumping lemma for regular languages"
+  },
+  {
+    "id": "closure",
+    "title": "Closure properties"
+  },
+  {
+    "id": "decision_properties",
+    "title": "Decision properties of regular languages"
+  },
+  {
+    "id": "grammars",
+    "title": "Grammars and parse trees"
+  },
+  {
+    "id": "chomsky",
+    "title": "Chomsky hierarchy"
+  },
+  {
+    "id": "normal_forms",
+    "title": "Ambiguity, Chomsky and Greibach normal forms"
+  },
+  {
+    "id": "cyk",
+    "title": "CYK membership algorithm"
+  },
+  {
+    "id": "pda",
+    "title": "Pushdown automata"
+  },
+  {
+    "id": "turing",
+    "title": "Turing machines"
+  },
+  {
+    "id": "undecidability",
+    "title": "Halting problem and undecidability"
+  },
+  {
+    "id": "pcp",
+    "title": "Post correspondence problem"
+  },
+  {
+    "id": "p_np",
+    "title": "P and NP"
+  }
+]

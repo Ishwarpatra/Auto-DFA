@@ -88,7 +88,11 @@ def test_length_mod():
     assert check("LENGTH_MOD", "0:2", "101", alphabet=["0","1"]) is False
 
 def test_count_mod_and_even_odd_counts():
-    assert check("COUNT_MOD", "1:1:2", "101", alphabet=["0","1"]) is True
+    # "1:1:2" is (number of 1s) mod 2 == 1. '101' has two 1s, so it does not
+    # match. This used to pass only because remainder and divisor were also
+    # tried the other way round.
+    assert check("COUNT_MOD", "1:1:2", "101", alphabet=["0","1"]) is False
+    assert check("COUNT_MOD", "1:1:2", "111", alphabet=["0","1"]) is True
     assert check("EVEN_COUNT", "1", "11", alphabet=["0","1"]) is True
     # '101' has 2 ones (even), so ODD_COUNT should be False
     assert check("ODD_COUNT", "1", "101", alphabet=["0","1"]) is False

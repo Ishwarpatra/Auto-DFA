@@ -6,8 +6,23 @@ Separated from test generation to enable reuse in production.
 
 import random
 import itertools
-from typing import List, Tuple, Dict, Any
+from typing import List, Tuple, Dict, Any, Optional
 import string
+
+from .validator import DeterministicValidator
+
+
+def _digits(alphabet: List[str]) -> Tuple[int, Dict[str, int]]:
+    """
+    The base, and the value of each symbol, when a string is read as a number.
+
+    The same reading the generated DFAs use, whatever order the symbols are
+    listed in. Alphabets they have no reading for count in sorted order.
+    """
+    try:
+        return DeterministicValidator._radix(alphabet)
+    except ValueError:
+        return len(set(alphabet)), {symbol: value for value, symbol in enumerate(sorted(set(alphabet)))}
 
 
 def check_condition(s: str, op_type: str, pattern: str, alphabet: List[str]) -> bool:
@@ -34,15 +49,10 @@ def check_condition(s: str, op_type: str, pattern: str, alphabet: List[str]) -> 
             n = int(pattern)
             if n == 0:
                 return False
-            if set(alphabet) == set(['0', '1']):
-                val = int(s, 2) if s else 0
-            else:
-                # For base-agnostic divisibility, map symbols to digits
-                mapping = {sym: idx for idx, sym in enumerate(alphabet)}
-                val = 0
-                for char in s:
-                    digit = mapping.get(char, 0)
-                    val = val * len(alphabet) + digit
+            base, value_of = _digits(alphabet)
+            val = 0
+            for char in s:
+                val = val * base + value_of.get(char, 0)
             return val % n == 0
         except (ValueError, TypeError, ZeroDivisionError):
             return False
@@ -55,7 +65,7 @@ def check_condition(s: str, op_type: str, pattern: str, alphabet: List[str]) -> 
     return False
 
 
-def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -> Tuple[List[str], List[str]]:
+def get_oracle_strings(op_type: str, pattern: str, alphabet: Optional[List[str]] = None) -> Tuple[List[str], List[str]]:
     """
     Generate authoritative oracle strings for a given operation.
     Uses constructive generation followed by randomized verification to guarantee truth.
@@ -67,9 +77,13 @@ def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -
             alphabet = ['a', 'b']
         else:
             alphabet = sorted(set(pattern)) if pattern else ['0', '1']
+        if len(alphabet) < 2:
+            alphabet = sorted(set(alphabet) | {'0', '1'})[:2]
 
-    if len(alphabet) < 2:
-        alphabet = sorted(set(alphabet) | {'0', '1'})[:2]
+    # An alphabet that was asked for is kept, even with one symbol: the examples are over it.
+    if not alphabet:
+        alphabet = ['0', '1']
+    other = alphabet[-1] if len(alphabet) < 2 else alphabet[1]
 
     accept = []
     reject = []
@@ -80,37 +94,28 @@ def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -
         candidates.extend([
             pattern + alphabet[0],
             alphabet[0] + pattern,
-            pattern + alphabet[1],
-            alphabet[1] + pattern,
+            pattern + other,
+            other + pattern,
             pattern[:-1],
             pattern + pattern,
             alphabet[0] * (len(pattern) + 1),
-            alphabet[1] * (len(pattern) + 1)
+            other * (len(pattern) + 1)
         ])
 
     if op_type == "DIVISIBLE_BY":
         try:
             n = int(pattern)
-            for i in range(1, 10):
-                # Generate numbers divisible by n in the given base
-                if len(alphabet) == 2 and set(alphabet) == set(['0', '1']):
-                    # Binary case
-                    candidates.append(bin(i * n)[2:])
-                    candidates.append(bin(i * n + 1)[2:])
-                else:
-                    # For other bases, convert to the appropriate representation
-                    val = i * n
-                    if val == 0:
-                        candidates.append(alphabet[0])  # 0 in any base
-                    else:
-                        # Convert number to the given base/alphabet
-                        num_str = ""
-                        temp_val = val
-                        while temp_val > 0:
-                            num_str = alphabet[temp_val % len(alphabet)] + num_str
-                            temp_val //= len(alphabet)
-                        if num_str:
-                            candidates.append(num_str)
+            base, value_of = _digits(alphabet)
+            symbol_of = {value: symbol for symbol, value in value_of.items()}
+            # Multiples of n, and the numbers just after them, written in that base.
+            for number in [i * n + extra for i in range(10) for extra in (0, 1)]:
+                written = ""
+                while True:
+                    written = symbol_of.get(number % base, "?") + written
+                    number //= base
+                    if number <= 0 or base < 2:
+                        break
+                candidates.append(written)  # one with a missing digit is dropped below
         except (ValueError, TypeError, ZeroDivisionError):
             pass
     elif op_type == "EXACT_LENGTH":
@@ -127,8 +132,9 @@ def get_oracle_strings(op_type: str, pattern: str, alphabet: List[str] = None) -
         rand_len = random.randint(0, 15)
         candidates.append("".join(random.choice(alphabet) for _ in range(rand_len)))
 
-    # 3. Precise categorization
-    for s in list(dict.fromkeys(candidates)):
+    # 3. Precise categorization. A numeric target such as "8" is added above as a
+    # candidate string, but it is one only if the alphabet has its symbols.
+    for s in [c for c in dict.fromkeys(candidates) if set(c) <= set(alphabet)]:
         if check_condition(s, op_type, pattern, alphabet):
             accept.append(s)
         else:
@@ -373,7 +379,7 @@ class CompositeOracleSolver:
                 op1, pat1, alpha1, op2, pat2, alpha2
             )
             # For AND reject, need to fail at least one condition
-            reject1, _ = get_oracle_strings(op1, pat1, alpha1)
+            _, reject1 = get_oracle_strings(op1, pat1, alpha1)
             _, reject2 = get_oracle_strings(op2, pat2, alpha2)
             # Use reject strings from either side (they fail at least one)
             reject = reject2[:2] if reject2 else reject1[:2]

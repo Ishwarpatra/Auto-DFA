@@ -6,7 +6,8 @@ import logging
 
 from core.validator import DeterministicValidator
 from core.repair import DFARepairEngine, LLMConnectionError
-from core.agents import AnalystAgent, ArchitectAgent
+from core.analyst import AnalystAgent
+from core.architect import ArchitectAgent
 from core.models import DFA
 
 # Configure logging
@@ -22,13 +23,6 @@ class DFAGeneratorSystem:
     """
     Main DFA Generator System that orchestrates analysis, architecture,
     validation, and repair of DFAs from natural language descriptions.
-
-    Note: Server-side visualization has been removed. The frontend handles
-    all DFA rendering using Mermaid.js. This eliminates the Graphviz
-    dependency for typical usage.
-    
-    CRITICAL: Implements Context Manager protocol for deterministic resource cleanup.
-    Always use with 'with DFAGeneratorSystem() as system:' to ensure cache is properly closed.
     """
 
     def __init__(self, model_name: str = DEFAULT_MODEL_NAME, max_product_states: int = DEFAULT_MAX_PRODUCT_STATES):
@@ -40,50 +34,11 @@ class DFAGeneratorSystem:
         # Safety threshold for product/DFA combination operations (configurable)
         self.max_product_states = int(max_product_states)
         self.max_retries = 3
-        self._closed = False  # Guard against double-close
         logger.info(f"--- System Initialized: model={model_name} max_product_states={self.max_product_states} ---")
-
-    def __enter__(self) -> 'DFAGeneratorSystem':
-        """Context manager entry - returns self for use in with block."""
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
-        """
-        Context manager exit - guarantees cache cleanup regardless of exception.
-        
-        Args:
-            exc_type: Exception type if an exception was raised
-            exc_val: Exception value if an exception was raised
-            exc_tb: Exception traceback if an exception was raised
-            
-        Returns:
-            False to propagate any exception, True to suppress it
-        """
-        self.close()
-        return False  # Do not suppress exceptions
-
-    def close(self) -> None:
-        """
-        CRITICAL: Explicitly close diskcache to flush WAL buffer to disk.
-        Must be called before process exit to prevent cache data loss.
-        """
-        if getattr(self, "_closed", False):
-            return
-        self._closed = True
-        try:
-            self.architect.cache.close()
-            logger.debug("[Cache] diskcache flushed and closed")
-        except Exception as e:
-            logger.warning(f"[Cache] Failed to close: {e}")
-
-    def __del__(self):
-        """Destructor closes cache only if not already closed by context manager."""
-        self.close()
 
     def export_to_json(self, dfa: DFA, filename: str = 'dfa_result') -> str:
         """
         Export DFA to a JSON file for frontend consumption.
-        The frontend renders the DFA using Mermaid.js.
         
         Args:
             dfa: The DFA object to export
@@ -174,8 +129,9 @@ class DFAGeneratorSystem:
         # 3. Validate
         is_valid, error_msg = self.validator.validate(dfa_obj, spec)
 
-        # 4. Attempt repair if validation failed
-        if not is_valid:
+        # 4. Attempt repair if validation failed. An unverified spec gives the
+        # repair nothing to be checked against.
+        if not is_valid and getattr(spec, "unverified", False) is not True:
             logger.warning(f"Initial validation failed: {error_msg}")
             logger.info("Attempting LLM-based repair...")
             
@@ -221,10 +177,9 @@ if __name__ == "__main__":
     parser.add_argument("--no-export", action="store_true", help="Disable JSON file export")
     args = parser.parse_args()
 
-    # Use context manager to ensure diskcache WAL is flushed on exit
-    with DFAGeneratorSystem(model_name=args.model, max_product_states=args.max_product_states) as system:
-        if args.prompt:
-            system.run(args.prompt, export_json=not args.no_export)
-        else:
-            # Interactive example
-            system.run("Design a DFA that accepts strings that start with 'a' or end with 'b'")
+    system = DFAGeneratorSystem(model_name=args.model, max_product_states=args.max_product_states)
+    if args.prompt:
+        system.run(args.prompt, export_json=not args.no_export)
+    else:
+        # Interactive example
+        system.run("Design a DFA that accepts strings that start with 'a' or end with 'b'")

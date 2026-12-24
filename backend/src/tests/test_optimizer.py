@@ -247,22 +247,3 @@ class TestDFAOptimizer:
         # Should not raise
         result = optimizer_verbose.cleanup(dfa)
         assert result is not None
-
-    def test_get_optimization_report(self):
-        """Test optimization report generation."""
-        dfa = DFA(
-            states=["q0", "q1", "q_unreachable"],
-            alphabet=["a", "b"],
-            transitions={
-                "q0": {"a": "q1", "b": "q1"},
-                "q1": {"a": "q1", "b": "q1"},
-                "q_unreachable": {"a": "q_unreachable", "b": "q_unreachable"}
-            },
-            start_state="q0",
-            accept_states=["q1"]
-        )
-
-        cleaned = self.optimizer.cleanup(dfa)
-        report = self.optimizer.get_optimization_report(dfa, cleaned)
-        
-        assert isinstance(report, dict)

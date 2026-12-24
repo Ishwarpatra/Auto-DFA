@@ -227,12 +227,16 @@ class TestLogicSpecFromPrompt:
 
     def test_target_alphabet_derivation(self):
         spec_single_letter = LogicSpec.from_prompt("starts with 'b'")
-        assert spec_single_letter.alphabet == ["b", "b"]
+        # An alphabet cannot list the same symbol twice; this used to be ["b", "b"].
+        assert spec_single_letter.alphabet == ["b", "a"]
 
         spec_multi_letters = LogicSpec.from_prompt("contains 'abc'")
         assert spec_multi_letters.alphabet == ["a", "b", "c"]
 
-        spec_digits = LogicSpec.from_prompt("contains '234'")
+        # The strings around '234' may use any digits, so {2,3,4} would be a guess
+        # that changes the language. It has to be stated.
+        assert LogicSpec.from_prompt("contains '234'") is None
+        spec_digits = LogicSpec.from_prompt("over {2,3,4}, contains '234'")
         assert spec_digits.alphabet == ["2", "3", "4"]
 
 

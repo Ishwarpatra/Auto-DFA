@@ -122,7 +122,8 @@ def run_test_generation(output_file: Path, count: int = 100) -> Tuple[bool, str]
     return run_command(cmd, cwd=SCRIPT_DIR)
 
 
-def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = False) -> Tuple[bool, str]:
+def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = False,
+                           max_refused: int = 0) -> Tuple[bool, str]:
     """
     Run batch verification as a subprocess.
 
@@ -141,6 +142,7 @@ def run_batch_verification(input_file: Path, output_file: Path, verbose: bool = 
         "--input", str(input_file),
         "--output", str(output_file),
         "--parallel",  # CRITICAL: Enable parallel execution
+        "--max-refused", str(max_refused),
     ]
 
     if verbose:
@@ -163,6 +165,7 @@ def parse_results_csv(results_file: Path) -> dict:
         "failed": 0,
         "oracle_failed": 0,
         "errors": 0,
+        "refused": 0,
         "pass_rate": 0.0,
         "categories": {}
     }
@@ -186,11 +189,13 @@ def parse_results_csv(results_file: Path) -> dict:
             stats["failed"] += 1
         elif status == "ORACLE_FAIL":
             stats["oracle_failed"] += 1
+        elif status == "REFUSED":
+            stats["refused"] += 1
         else:
             stats["errors"] += 1
 
         if category not in stats["categories"]:
-            stats["categories"][category] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0}
+            stats["categories"][category] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "refused": 0}
 
         if status == "PASS":
             stats["categories"][category]["pass"] += 1
@@ -198,11 +203,14 @@ def parse_results_csv(results_file: Path) -> dict:
             stats["categories"][category]["fail"] += 1
         elif status == "ORACLE_FAIL":
             stats["categories"][category]["oracle_fail"] += 1
+        elif status == "REFUSED":
+            stats["categories"][category]["refused"] += 1
         else:
             stats["categories"][category]["error"] += 1
 
-    if stats["total"] > 0:
-        stats["pass_rate"] = stats["passed"] / stats["total"] * 100
+    answered = stats["total"] - stats["refused"]
+    if answered > 0:
+        stats["pass_rate"] = stats["passed"] / answered * 100
 
     return stats
 
@@ -219,6 +227,7 @@ def log_category_report(stats: dict) -> None:
             category=cat,
             passed=counts["pass"],
             total=total,
+            refused=counts["refused"],
             pass_rate=round(rate, 1),
             status="PASS" if passed else "FAIL",
             oracle_failures=counts["oracle_fail"],
@@ -250,25 +259,12 @@ Examples:
                         help="Specific input test file (with --skip-gen)")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="Verbose output during verification")
-    parser.add_argument("--clear-cache", action="store_true",
-                        help="Clear diskcache before running pipeline")
+    parser.add_argument("--max-refused", type=int, default=0,
+                        help="Fail if more prompts than this are refused (default: 0)")
     args = parser.parse_args()
 
     # Determine test count
     test_count = 6000 if args.full else args.count
-
-    # CRITICAL: Clear cache if requested (use API, not manual file deletion)
-    if args.clear_cache:
-        try:
-            import diskcache as dc
-            cache_dir = BACKEND_DIR / ".cache"
-            cache_dir.mkdir(exist_ok=True)
-            cache = dc.Cache(directory=str(cache_dir))
-            cache.clear()
-            cache.close()
-            log.info("cache_cleared", directory=str(cache_dir))
-        except Exception as e:
-            log.warning("cache_clear_failed", error=str(e))
 
     # Setup output directory
     output_dir = SCRIPT_DIR / args.output_dir
@@ -326,7 +322,8 @@ Examples:
     # Step 2: Run Batch Verification
     log.info("step_2_batch_verification", status="started")
 
-    success, output = run_batch_verification(tests_file, results_file, verbose=args.verbose)
+    success, output = run_batch_verification(tests_file, results_file, verbose=args.verbose,
+                                             max_refused=args.max_refused)
 
     # Step 3: Parse and report results
     log.info("step_3_analyzing_results", status="started")
@@ -343,6 +340,7 @@ Examples:
         failed_internal=stats["failed"],
         failed_oracle=stats["oracle_failed"],
         errors=stats["errors"],
+        refused=stats["refused"],
         pass_rate=round(stats["pass_rate"], 1),
     )
 
@@ -354,8 +352,18 @@ Examples:
     total_failures = stats["failed"] + stats["oracle_failed"] + stats["errors"]
 
     # CRITICAL: Fail if 0 tests were executed (prevents false-positive success)
-    if stats["total"] == 0:
+    if stats["total"] - stats["refused"] == 0:
         log.error("pipeline_failed", reason="0 tests were executed")
+        return 1
+
+    if stats["refused"] > args.max_refused:
+        log.error("pipeline_failed", reason="too_many_refusals", refused=stats["refused"],
+                  max_refused=args.max_refused)
+        return 1
+
+    # The verifier's own verdict counts too: it may have stopped part way.
+    if not success and total_failures == 0:
+        log.error("pipeline_failed", reason="batch_verification_failed", error=output)
         return 1
 
     if total_failures > 0:

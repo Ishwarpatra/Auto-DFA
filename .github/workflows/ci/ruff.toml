@@ -1,0 +1,15 @@
+# Lint and code-security scan used by CI. From the repository root:
+#   ruff check --config .github/workflows/ci/ruff.toml backend
+# Errors that break code (E9, F63, F7, F82) and the flake8-bandit security rules (S).
+
+[lint]
+select = ["E9", "F63", "F7", "F82", "S"]
+
+# Findings that existed when the gate was added, exempted rule by rule so anything new fails.
+[lint.per-file-ignores]
+"**/tests/**" = ["S"]                # test code: asserts, dummy keys
+"**/backend/qa/**" = ["S"]           # developer scripts, not shipped
+"**/src/api.py" = ["S104"]           # binds 0.0.0.0 so the container is reachable
+"**/core/oracle.py" = ["S311"]       # random test strings, not secrets
+"**/core/repair.py" = ["S110"]
+"**/src/main.py" = ["S110"]

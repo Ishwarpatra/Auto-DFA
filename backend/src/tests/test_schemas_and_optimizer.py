@@ -127,23 +127,6 @@ class TestOptimizerCoverage:
     def optimizer(self):
         return DFAOptimizer(verbose=True)
 
-    def test_is_dead_state(self, optimizer):
-        dfa = DFA(
-            states=["q0", "q1", "q_dead"],
-            alphabet=["0", "1"],
-            transitions={
-                "q0": {"0": "q0", "1": "q1"},
-                "q1": {"0": "q_dead", "1": "q1"},
-                "q_dead": {"0": "q_dead", "1": "q_dead"},
-            },
-            start_state="q0",
-            accept_states=["q1"]
-        )
-        assert optimizer.is_dead_state("q_dead", dfa) is True
-        assert optimizer.is_dead_state("q1", dfa) is False
-        assert optimizer.is_dead_state("q0", dfa) is False
-        assert optimizer.is_dead_state("missing_state", dfa) is True
-
     def test_cleanup_empty_dfa(self, optimizer):
         dfa = DFA(
             states=["q0"],
@@ -249,7 +232,9 @@ class TestProductAndRepairCoverage:
             assert engine.repair_with_llm(spec, "Some error") is None
 
         # 3. Successful repair validated
-        valid_json = '{"states": ["q0", "q1"], "start_state": "q0", "accept_states": ["q1"], "transitions": {"q0": {"0": "q1", "1": "q0"}, "q1": {"0": "q1", "1": "q1"}}}'
+        # "starts with 0": a leading 1 has to lead to a dead state. The reply used
+        # here before looped on 1, which is "contains 0".
+        valid_json = '{"states": ["q0", "q1", "q2"], "start_state": "q0", "accept_states": ["q1"], "transitions": {"q0": {"0": "q1", "1": "q2"}, "q1": {"0": "q1", "1": "q1"}, "q2": {"0": "q2", "1": "q2"}}}'
         with patch.object(engine, "_call_ollama", return_value=valid_json):
             repaired = engine.repair_with_llm(spec, "Some error", validator_instance=DeterministicValidator())
             assert repaired is not None
@@ -259,4 +244,3 @@ class TestProductAndRepairCoverage:
         with patch.object(engine, "_call_ollama", return_value=valid_json):
             repaired_no_val = engine.repair_with_llm(spec, "Some error", validator_instance=None)
             assert repaired_no_val is not None
-

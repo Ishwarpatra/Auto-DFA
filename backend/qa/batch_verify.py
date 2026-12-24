@@ -8,7 +8,6 @@ using BOTH internal (white-box) and oracle (black-box) validation.
 All telemetry emitted as structured JSON via structlog.
 Features:
 - Parallel processing with multiprocessing.Pool
-- Persistent cache with SQLite
 - Structured logging for ELK/Datadog ingestion
 - Schema validation with Pydantic
 - Timeout handling per test case
@@ -41,6 +40,7 @@ SRC_DIR = BACKEND_DIR / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 # Import core modules
+from core.limits import PromptError
 from core.models import DFA
 from core.oracle import get_oracle_strings
 from core.schemas import TestCase
@@ -81,6 +81,7 @@ class Status:
     SKIP = "SKIP"
     ORACLE_FAIL = "ORACLE_FAIL"
     TIMEOUT = "TIMEOUT"
+    REFUSED = "REFUSED"
 
 
 # ---------------------------------------------------------------------------
@@ -208,18 +209,17 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
         "oracle_validated": False,
         "oracle_accept_failures": "",
         "oracle_reject_failures": "",
+        "oracle_strings_checked": 0,
         "cache_key": cache_key,
         "cache_hit": False,
     }
 
     t0 = time.perf_counter()
     dfa = None
-    system = None
 
-    # CRITICAL: Use context manager protocol for deterministic cache cleanup
-    # This guarantees cache.close() is called regardless of success/failure
     from main import DFAGeneratorSystem
-    with DFAGeneratorSystem() as system:
+    system = DFAGeneratorSystem()
+    try:
         # Analyze
         spec = system.analyst.analyze(prompt)
         result["actual_type"] = spec.logic_type
@@ -229,7 +229,17 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
         dfa = system.architect.design(spec)
         result["states"] = len(dfa.states)
         _log.info("architect_complete", prompt=prompt, states=len(dfa.states), test_index=test_idx)
-
+    except PromptError as refusal:
+        # The system declined to answer: not the same as a wrong answer.
+        result["status"] = Status.REFUSED
+        result["error"] = str(refusal)
+        result["error_type"] = ErrorType.PERMANENT
+    except Exception as exc:
+        # Any other failure, a plain ValueError included, is a bug.
+        result["status"] = Status.ERROR
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        result["error_type"] = classify_error(exc)
+    else:
         # White-box validation
         is_valid, error_msg = system.validator.validate(dfa, spec)
         result["internal_validated"] = is_valid
@@ -238,29 +248,23 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
         # Black-box oracle verification using core.oracle module
         oracle = _oracle_verify(dfa, case, _log)
         result["oracle_validated"] = oracle["oracle_pass"]
-        result["oracle_accept_failures"] = ";".join(oracle["accept_failures"][:3])
-        result["oracle_reject_failures"] = ";".join(oracle["reject_failures"][:3])
+        result["oracle_strings_checked"] = oracle["checked"]
+        result["oracle_accept_failures"] = ";".join(s or "(empty)" for s in oracle["accept_failures"][:3])
+        result["oracle_reject_failures"] = ";".join(s or "(empty)" for s in oracle["reject_failures"][:3])
         result["oracle_source"] = oracle.get("oracle_source", "test_case")
 
         if is_valid and oracle["oracle_pass"]:
             result["status"] = Status.PASS
         elif is_valid and not oracle["oracle_pass"]:
             result["status"] = Status.ORACLE_FAIL
-            result["error"] = f"Oracle failures: accept={oracle['accept_failures'][:2]}, reject={oracle['reject_failures'][:2]}"
+            result["error"] = (f"Oracle failures: accept={oracle['accept_failures'][:2]}, "
+                               f"reject={oracle['reject_failures'][:2]}" if oracle["checked"]
+                               else "No expected string was compared with the DFA")
         else:
             result["status"] = Status.FAIL
             result["error"] = error_msg or "Validation failed"
 
-    # Context manager __exit__ has been called - cache is closed
-
     result["time_ms"] = round((time.perf_counter() - t0) * 1000, 2)
-    # CRITICAL: Return cache statistics for telemetry rollup
-    if system and hasattr(system, 'architect'):
-        result["cache_hits"] = system.architect.cache_hits
-        result["cache_misses"] = system.architect.cache_misses
-    else:
-        result["cache_hits"] = 0
-        result["cache_misses"] = 0
     _log.info("test_complete", prompt=prompt, status=result["status"], time_ms=result["time_ms"], test_index=test_idx)
     return result
 
@@ -268,27 +272,39 @@ def _worker_run_test(case_tuple: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Oracle verification using core.oracle module
 # ---------------------------------------------------------------------------
+PATTERN_TYPES = ("STARTS_WITH", "NOT_STARTS_WITH", "ENDS_WITH", "NOT_ENDS_WITH", "CONTAINS", "NOT_CONTAINS",
+                 "NO_CONSECUTIVE")
+
+
 def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
     """
     Black-box oracle verification using core.oracle module.
     Dynamically generates oracle strings if not provided in test case.
     """
-    out = {"oracle_pass": True, "accept_failures": [], "reject_failures": [], "oracle_source": "test_case"}
+    out = {"oracle_pass": True, "accept_failures": [], "reject_failures": [], "oracle_source": "test_case",
+           "checked": 0}
 
-    if case.get("is_contradiction"):
-        return out
+    # "contradiction" claims that no string at all is accepted; listed strings are
+    # compared as well. TestCase.to_dict() writes the flag as "true" or "false".
+    contradiction = str(case.get("is_contradiction")).strip().lower() == "true"
+    if contradiction:
+        out["checked"] += 1
+        if _accepts_something(dfa):
+            out["oracle_pass"] = False
+            out["accept_failures"].append("(the case says no string is accepted, but the DFA accepts some)")
 
     must_accept = case.get("must_accept", "")
     must_reject = case.get("must_reject", "")
 
     # If test case has no oracle strings, generate them dynamically
-    if not must_accept and not must_reject:
+    if not must_accept and not must_reject and not contradiction:
         out["oracle_source"] = "dynamic_generation"
         try:
             pattern = extract_quoted_pattern(case["prompt"])
-            if pattern:
+            expected_type = case.get("expected_type", "")
+            # check_condition() calls every string a rejection for a type it does not know
+            if pattern and expected_type in PATTERN_TYPES:
                 alphabet = list(dfa.alphabet) if dfa.alphabet else ["0", "1"]
-                expected_type = case.get("expected_type", "CONTAINS")
                 accept_list, reject_list = get_oracle_strings(expected_type, pattern, alphabet)
                 must_accept = ";".join(accept_list)
                 must_reject = ";".join(reject_list)
@@ -296,29 +312,33 @@ def _oracle_verify(dfa: DFA, case: Dict[str, Any], _log: Any) -> Dict[str, Any]:
         except Exception as e:
             _log.warning("oracle_generation_failed", prompt=case["prompt"][:50], error=str(e))
 
-    # Validate accept strings
-    for test_string in (must_accept or "").split(";"):
-        s = test_string.strip()
-        if not s and s != "":
-            continue
-        if any(c not in dfa.alphabet for c in s):
-            continue
-        if not dfa.accepts(s):
-            out["oracle_pass"] = False
-            out["accept_failures"].append(s)
+    # An empty field lists no strings. Inside a list, an empty entry is the empty string.
+    for field, expected, failures in ((must_accept, True, out["accept_failures"]),
+                                      (must_reject, False, out["reject_failures"])):
+        for test_string in (field.split(";") if field else []):
+            s = test_string.strip()
+            out["checked"] += 1
+            # a string with a symbol outside the alphabet is one the DFA does not accept
+            accepted = all(c in dfa.alphabet for c in s) and dfa.accepts(s)
+            if accepted != expected:
+                out["oracle_pass"] = False
+                failures.append(s)
 
-    # Validate reject strings
-    for test_string in (must_reject or "").split(";"):
-        s = test_string.strip()
-        if not s and s != "":
-            continue
-        if any(c not in dfa.alphabet for c in s):
-            continue
-        if dfa.accepts(s):
-            out["oracle_pass"] = False
-            out["reject_failures"].append(s)
+    # an answer that was compared with nothing has not been verified
+    if not out["checked"]:
+        out["oracle_pass"] = False
 
     return out
+
+
+def _accepts_something(dfa: DFA) -> bool:
+    reached, queue = {dfa.start_state}, [dfa.start_state]
+    for state in queue:
+        for following in dfa.transitions.get(state, {}).values():
+            if following not in reached:
+                reached.add(following)
+                queue.append(following)
+    return any(state in dfa.accept_states for state in reached)
 
 
 # ---------------------------------------------------------------------------
@@ -332,19 +352,15 @@ class BatchVerifier:
         self.model_version = model_version
         self.test_timeout_sec = test_timeout_sec
         self.system = None
-        self.cache = None
         self.results = []
         self.test_suite = []
         self.failed_dfa_dir = None
-        self.cache_hits = 0
-        self.cache_misses = 0
 
     def initialize_system(self, model_name: str = "gpt-4o-mini", max_product_states: int = 100) -> bool:
         try:
             from main import DFAGeneratorSystem
             self.system = DFAGeneratorSystem(model_name=model_name, max_product_states=max_product_states)
-            # CRITICAL: diskcache with WAL mode is initialized inside ArchitectAgent
-            log.info("system_initialized", model=model_name, max_product_states=max_product_states, diskcache_wal=True)
+            log.info("system_initialized", model=model_name, max_product_states=max_product_states)
             if self.export_failed:
                 self.failed_dfa_dir = SCRIPT_DIR / "failed_dfas"
                 self.failed_dfa_dir.mkdir(exist_ok=True)
@@ -413,40 +429,18 @@ class BatchVerifier:
         oracle_failed = sum(1 for r in self.results if r["status"] == Status.ORACLE_FAIL)
         errors = sum(1 for r in self.results if r["status"] == Status.ERROR)
         timeouts = sum(1 for r in self.results if r["status"] == Status.TIMEOUT)
+        refused = sum(1 for r in self.results if r["status"] == Status.REFUSED)
+        answered = total - refused
         avg_ms = sum(r["time_ms"] for r in self.results) / total if total else 0
-
-        # CRITICAL: Aggregate cache hit/miss statistics from all test results
-        total_cache_hits = sum(r.get("cache_hits", 0) for r in self.results)
-        total_cache_misses = sum(r.get("cache_misses", 0) for r in self.results)
-        total_cache_lookups = total_cache_hits + total_cache_misses
-        cache_hit_ratio = (total_cache_hits / total_cache_lookups * 100) if total_cache_lookups > 0 else 0.0
-
-        # Cache metrics from diskcache
-        cache_metrics = {}
-        total_entries = 0
-        
-        if self.system and hasattr(self.system, 'architect') and hasattr(self.system.architect, 'cache'):
-            try:
-                cache = self.system.architect.cache
-                total_entries = len(cache)
-                # diskcache doesn't track hits/misses internally, but we can report size
-                cache_metrics = {
-                    "cache_total_entries": total_entries,
-                    "cache_directory": cache.directory,
-                    "cache_volume_bytes": cache.volume(),
-                }
-            except Exception as e:
-                log.warning("cache_stats_failed", error=str(e))
 
         log.info(
             "batch_summary",
             total=total, passed=passed, failed_internal=failed, failed_oracle=oracle_failed,
-            errors=errors, timeouts=timeouts,
-            pass_rate=round(passed / total * 100, 2) if total else 0,
+            errors=errors, timeouts=timeouts, refused=refused,
+            oracle_strings_checked=sum(r.get("oracle_strings_checked", 0) for r in self.results),
+            cases_compared_with_no_string=sum(1 for r in self.results if not r.get("oracle_strings_checked")),
+            pass_rate=round(passed / answered * 100, 2) if answered else 0,
             avg_time_ms=round(avg_ms, 2),
-            cache_hits=total_cache_hits, cache_misses=total_cache_misses,
-            cache_hit_ratio=round(cache_hit_ratio, 2),
-            cache_persistent_metrics=cache_metrics,
         )
 
         # Category breakdown
@@ -454,15 +448,21 @@ class BatchVerifier:
         for r in self.results:
             cat = r["category"]
             if cat not in categories:
-                categories[cat] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "timeout": 0}
-            bucket = {"PASS": "pass", "FAIL": "fail", "ORACLE_FAIL": "oracle_fail", "TIMEOUT": "timeout"}.get(r["status"], "error")
+                categories[cat] = {"pass": 0, "fail": 0, "oracle_fail": 0, "error": 0, "timeout": 0, "refused": 0}
+            bucket = {"PASS": "pass", "FAIL": "fail", "ORACLE_FAIL": "oracle_fail", "TIMEOUT": "timeout",
+                      "REFUSED": "refused"}.get(r["status"], "error")
             categories[cat][bucket] += 1
 
         for cat, counts in sorted(categories.items()):
-            cat_total = sum(counts.values())
+            cat_total = sum(counts.values()) - counts["refused"]
             log.info("category_summary", category=cat, passed=counts["pass"], total=cat_total,
+                     refused=counts["refused"],
                      pass_rate=round(counts["pass"] / cat_total * 100, 1) if cat_total else 0,
                      oracle_failures=counts["oracle_fail"], timeouts=counts["timeout"])
+
+        for r in self.results:
+            if r["status"] == Status.REFUSED:
+                log.warning("prompt_refused", prompt=r["prompt"], reason=r.get("error", ""))
 
         # Log oracle failures
         for r in self.results:
@@ -471,26 +471,14 @@ class BatchVerifier:
                             oracle_accept_failures=r.get("oracle_accept_failures", ""),
                             oracle_reject_failures=r.get("oracle_reject_failures", ""))
 
-        # CRITICAL: Cache regression alert - only fire on actual duplicate prompts in input
-        # High cache_hit_ratio is expected behavior for repeated CI/CD runs with known prompts.
-        # Only warn if the same prompt appears multiple times in the CURRENT test suite.
-        prompt_counts: Dict[str, int] = {}
-        for r in self.results:
-            p = r["prompt"]
-            prompt_counts[p] = prompt_counts.get(p, 0) + 1
-        duplicate_prompts = sum(1 for count in prompt_counts.values() if count > 1)
-        
-        if duplicate_prompts > 0:
-            log.warning("cache_regression_alert", message="Duplicate prompts detected in test suite",
-                        duplicate_prompt_count=duplicate_prompts, total_prompts=len(self.results))
-
     def export_csv(self, filepath: str) -> None:
         if not self.results:
             log.warning("export_skipped", reason="no results")
             return
         fieldnames = ["prompt", "category", "expected_type", "actual_type", "difficulty",
                       "status", "states", "time_ms", "internal_validated", "oracle_validated",
-                      "oracle_accept_failures", "oracle_reject_failures", "cache_key", "cache_hit", "error"]
+                      "oracle_accept_failures", "oracle_reject_failures", "oracle_strings_checked", "cache_key",
+                      "cache_hit", "error"]
         with open(filepath, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
             writer.writeheader()
@@ -549,7 +537,11 @@ def main() -> int:
     parser.add_argument("--save-failures", action="store_true", help="Save Oracle failures to bank")
     parser.add_argument("--failure-bank", type=str, default=None, help="Path to failure bank file")
     parser.add_argument("--timeout", type=int, default=30, help="Per-test timeout in seconds")
-    parser.add_argument("--model-version", type=str, default="v1", help="Model version for cache invalidation")
+    parser.add_argument("--model-version", type=str, default="v1", help="Model version label")
+    parser.add_argument("--max-refused", type=int, default=0,
+                        help="Fail the run if more prompts than this are refused (default: 0)")
+    parser.add_argument("--no-color", action="store_true",
+                        help="Accepted for CI and the pre-commit hooks; the output is never coloured")
     args = parser.parse_args()
 
     log.info("batch_verify_started", timestamp=datetime.now().isoformat(), input_file=args.input, parallel=args.parallel)
@@ -577,13 +569,15 @@ def main() -> int:
     if args.save_failures:
         verifier.export_failure_bank(args.failure_bank)
 
-    # CRITICAL: Close diskcache to flush WAL buffer to disk
-    if verifier.system:
-        verifier.system.close()
-
     failed_count = sum(1 for r in verifier.results if r["status"] in (Status.FAIL, Status.ORACLE_FAIL, Status.ERROR, Status.TIMEOUT))
-    # CRITICAL: Fail if no tests were executed (prevents false-positive success)
-    return 1 if failed_count > 0 or len(verifier.results) == 0 else 0
+    # CRITICAL: Fail if no tests were executed (prevents false-positive success).
+    # A run in which everything was refused has verified nothing, and the
+    # generated tests use only supported wording, so a refusal is a regression.
+    refused = sum(1 for r in verifier.results if r["status"] == Status.REFUSED)
+    if refused > args.max_refused:
+        log.error("too_many_refusals", refused=refused, max_refused=args.max_refused)
+    answered = len(verifier.results) - refused
+    return 1 if failed_count > 0 or answered == 0 or refused > args.max_refused else 0
 
 
 if __name__ == "__main__":

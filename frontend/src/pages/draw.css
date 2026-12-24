@@ -1,0 +1,459 @@
+/* The drawing screen, the board and the word tree (the tree is used on both screens). */
+
+.draw {
+  min-height: 0;
+}
+
+.symbols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.15rem;
+  color: var(--text-muted);
+}
+
+.symbols input {
+  width: 46px;
+  height: 46px;
+  text-align: center;
+  font-size: 1.5rem;
+}
+
+.draw-examples {
+  padding: 0 20px 4px;
+}
+
+.draw-work {
+  flex: 1;
+  min-height: 440px;
+  display: flex;
+  gap: 4px;
+  padding-left: 20px;
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.draw-sheet {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.draw-sheet .view-bar {
+  padding-right: 20px;
+  padding-left: 16px;
+}
+
+.draw-sheet .canvas-frame {
+  margin-left: 16px;
+}
+
+.hint {
+  flex: 2 1 260px;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.status {
+  font-size: 1.25rem;
+  color: var(--accent-text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* what the states of a converted machine stand for can be long */
+.view-bar .status {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 1.15rem;
+}
+
+.status.is-warning {
+  color: var(--accent-red);
+}
+
+/* ===== THE BOARD ===== */
+.board {
+  display: block;
+  overflow: auto;
+}
+
+.board-sheet {
+  position: relative;
+}
+
+.board-svg {
+  display: block;
+  cursor: default;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.board-svg.is-pencil {
+  cursor: crosshair;
+}
+
+.board-svg.is-move {
+  touch-action: none;
+  cursor: grab;
+}
+
+.board-svg text {
+  font-family: var(--font-hand);
+  fill: var(--text-primary);
+}
+
+.board-state {
+  cursor: pointer;
+  outline: none; /* drawn on the circle instead */
+}
+
+.board-state circle {
+  fill: var(--bg-secondary);
+}
+
+.board-state path {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.board-state path.ghost {
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.board-state text {
+  font-size: 28px;
+  text-anchor: middle;
+}
+
+.board-state.is-here circle:first-child {
+  fill: var(--signal-soft);
+}
+
+.board-state circle.halo,
+.board-state:focus-visible circle:first-child {
+  stroke: var(--accent-primary);
+  stroke-width: 3;
+  stroke-dasharray: 8 6;
+}
+
+.board-state circle.halo {
+  fill: none;
+}
+
+.board-arrow path {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.board-arrow path.ghost {
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.board-arrow.is-taken path,
+.board-arrow.is-start path {
+  stroke: var(--accent-primary);
+}
+
+.board-arrow.is-taken path {
+  stroke-width: 4;
+}
+
+.board-band {
+  stroke: var(--accent-primary);
+  stroke-width: 2.5;
+  stroke-dasharray: 8 6;
+  pointer-events: none;
+}
+
+.board-label rect {
+  fill: var(--bg-secondary);
+}
+
+.board-label rect.board-hit {
+  fill: transparent;
+}
+
+.board-label text {
+  font-size: 23px;
+}
+
+.board-label[role="button"] {
+  cursor: pointer;
+  outline: none;
+}
+
+.board-label[role="button"]:focus-visible rect:not(.board-hit) {
+  stroke: var(--accent-primary);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+}
+
+.board-label.is-taken rect:not(.board-hit) {
+  fill: var(--signal-soft);
+}
+
+.board-popup {
+  position: absolute;
+  width: max-content;
+  max-width: min(460px, 100%);
+  z-index: 5;
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 1.15rem;
+}
+
+.ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-row > span {
+  min-width: 58px;
+  color: var(--text-muted);
+}
+
+/* ===== THE RUN BAR ===== */
+.run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin: 0 20px 14px;
+  padding: 10px 20px;
+}
+
+.run-word,
+.run-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.stack {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.run-verdict {
+  font-weight: 400;
+  font-size: 2rem;
+  color: var(--accent-red);
+  min-width: 150px;
+}
+
+.run-verdict.is-accepted {
+  color: var(--accent-success);
+}
+
+.run-play {
+  min-width: 130px;
+  font-size: 1.5rem;
+}
+
+.btn[aria-disabled="true"] {
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* ===== THE WORD TREE ===== */
+.tree-edge path {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 2;
+}
+
+.tree-edge.is-lit path {
+  stroke: var(--accent-primary);
+  stroke-width: 3.5;
+}
+
+.tree-edge text {
+  font-size: 20px;
+  paint-order: stroke;
+  stroke: var(--bg-secondary);
+  stroke-width: 5px;
+}
+
+.tree-node rect {
+  fill: var(--bg-secondary);
+  stroke: var(--text-primary);
+  stroke-width: 2;
+}
+
+.tree-node.is-lit rect {
+  fill: var(--signal-soft);
+}
+
+.word-tree .tree-state {
+  font-size: 23px;
+}
+
+.word-tree .tree-state tspan {
+  fill: var(--accent-red);
+}
+
+.word-tree .is-ok .tree-state tspan {
+  fill: var(--accent-success);
+}
+
+.word-tree .tree-sub {
+  font-size: 16px;
+  fill: var(--text-muted);
+}
+
+@media (max-width: 768px) {
+  /* a phone: smaller keys and one line of examples, so the drawing is near the top */
+  .draw .top-nav,
+  .draw .top-nav-end,
+  .draw .top-nav nav,
+  .draw .kind-picker {
+    gap: 6px;
+  }
+
+  .draw .btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+    font-size: 1.05rem;
+  }
+
+  .draw .symbols input {
+    width: 44px;
+    height: 44px;
+  }
+
+  .draw-examples {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block: 3px 6px;
+  }
+
+  .draw-examples > * {
+    flex: none;
+  }
+
+  .draw-work {
+    flex-direction: column;
+    min-height: 0;
+    padding-left: 0;
+  }
+
+  /* the tools go under the drawing, so that the drawing comes first */
+  .tools {
+    order: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: 0 12px 12px;
+  }
+
+  .draw-sheet .view-bar {
+    padding-inline: 12px;
+  }
+
+  .draw-sheet .canvas-frame {
+    margin: 12px;
+    height: 56vh;
+    min-height: 320px;
+    flex: none;
+    order: 0;
+  }
+
+  .draw-examples {
+    padding-inline: 12px;
+  }
+
+  .status {
+    text-align: left;
+  }
+
+  .view-bar .push {
+    margin-left: 0;
+  }
+
+  /* a box beside the arrow would be cut off: it becomes a sheet at the bottom */
+  .board-popup {
+    position: fixed;
+    inset: auto 8px 8px 8px !important;
+    transform: none !important;
+    width: auto;
+    max-width: none;
+    max-height: 70vh;
+    overflow: auto;
+    z-index: 30;
+  }
+
+  .run-bar {
+    margin: 0 12px 12px;
+    padding: 10px 14px;
+  }
+}
+
+/* a short window: smaller keys, so the run bar is on screen with the drawing */
+@media (min-width: 769px) and (max-height: 700px) {
+  .draw .btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+    font-size: 1.05rem;
+  }
+
+  .draw .symbols input {
+    width: 44px;
+    height: 44px;
+  }
+
+  .draw-examples {
+    padding-bottom: 0;
+  }
+
+  .draw-work {
+    min-height: 300px;
+  }
+
+  .tools {
+    gap: 4px;
+    padding-top: 4px;
+  }
+
+  .run-bar {
+    gap: 4px 8px;
+    margin-block: 4px;
+    padding: 4px 10px;
+  }
+
+  .run-word,
+  .run-buttons {
+    gap: 6px;
+  }
+
+  .run-verdict {
+    min-width: 0;
+    font-size: 1.5rem;
+  }
+}

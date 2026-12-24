@@ -51,7 +51,6 @@ class TestDFAGeneratorSystemRun:
             
             system.repair_engine = Mock()
             system.export_to_json = Mock()
-            system.close = Mock()
             
             # Run the pipeline
             dfa, is_valid, error = system.run("test query", export_json=False)
@@ -96,7 +95,6 @@ class TestDFAGeneratorSystemRun:
                 system.validator.validate.return_value = (True, None)
                 
                 system.repair_engine = Mock()
-                system.close = Mock()
                 
                 # Run with export
                 dfa, is_valid, error = system.run("test query", export_json=True)
@@ -157,7 +155,6 @@ class TestDFAGeneratorSystemRun:
             system.architect.design.side_effect = Exception("Architecture failed")
             
             system.repair_engine = Mock()
-            system.close = Mock()
             
             dfa, is_valid, error = system.run("test query", export_json=False)
             
@@ -180,7 +177,6 @@ class TestDFAGeneratorSystemRun:
             system.architect.design.side_effect = LLMConnectionError("LLM unavailable")
             
             system.repair_engine = Mock()
-            system.close = Mock()
             
             dfa, is_valid, error = system.run("test query", export_json=False)
             
@@ -214,7 +210,6 @@ class TestDFAGeneratorSystemRun:
             
             system.repair_engine = Mock()
             system.repair_engine.auto_repair_dfa.side_effect = LLMConnectionError("LLM down")
-            system.close = Mock()
             
             dfa, is_valid, error = system.run("test query", export_json=False)
             
@@ -260,7 +255,6 @@ class TestDFAGeneratorSystemRun:
             
             system.repair_engine = Mock()
             system.repair_engine.auto_repair_dfa.return_value = repaired_dfa
-            system.close = Mock()
             system.export_to_json = Mock()
             
             dfa, is_valid, error = system.run("test query", export_json=False)
@@ -298,7 +292,6 @@ class TestDFAGeneratorSystemRun:
             
             system.repair_engine = Mock()
             system.repair_engine.auto_repair_dfa.return_value = None
-            system.close = Mock()
             
             dfa, is_valid, error = system.run("test query", export_json=False)
             
@@ -332,90 +325,12 @@ class TestDFAGeneratorSystemRun:
             system.validator.validate.return_value = (True, None)
             
             system.repair_engine = Mock()
-            system.close = Mock()
             system.export_to_json = Mock()
             
             # Should not raise exception
             dfa, is_valid, error = system.run("test query", export_json=False)
             
             assert is_valid is True
-
-
-# ============== DFAGeneratorSystem Context Manager Tests ==============
-
-class TestDFAGeneratorSystemContextManager:
-    """Tests for DFAGeneratorSystem context manager protocol."""
-
-    def test_context_manager_enter(self):
-        """Test __enter__ returns self."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            system.close = Mock()
-            
-            result = system.__enter__()
-            
-            assert result is system
-
-    def test_context_manager_exit_with_exception(self):
-        """Test __exit__ calls close() even with exception."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            system.close = Mock()
-            
-            try:
-                with system:
-                    raise ValueError("Test exception")
-            except ValueError:
-                pass
-            
-            system.close.assert_called_once()
-
-    def test_context_manager_exit_without_exception(self):
-        """Test __exit__ calls close() without exception."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            system.close = Mock()
-            
-            with system:
-                pass
-            
-            system.close.assert_called_once()
-
-    def test_close_method(self):
-        """Test close() method calls cache.close()."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            
-            mock_cache = Mock()
-            system.architect = Mock()
-            system.architect.cache = mock_cache
-            
-            system.close()
-            
-            mock_cache.close.assert_called_once()
-
-    def test_close_method_exception_handled(self):
-        """Test close() handles exceptions gracefully."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            
-            mock_cache = Mock()
-            mock_cache.close.side_effect = Exception("Cache close failed")
-            system.architect = Mock()
-            system.architect.cache = mock_cache
-            
-            # Should not raise
-            system.close()
-
-    def test_destructor_calls_close(self):
-        """Test __del__ calls close()."""
-        with patch.object(DFAGeneratorSystem, '__init__', lambda x, **kwargs: None):
-            system = DFAGeneratorSystem.__new__(DFAGeneratorSystem)
-            system.close = Mock()
-            
-            system.__del__()
-            
-            system.close.assert_called_once()
 
 
 # ============== DFAGeneratorSystem.export_to_json Tests ==============

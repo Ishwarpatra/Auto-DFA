@@ -165,16 +165,5 @@ def normalize_logic_spec_from_prompt(user_prompt: str) -> Optional[LogicSpec]:
     Standalone function to create a normalized LogicSpec from a user prompt.
     This serves as the entry point for semantic normalization.
     """
-    normalizer = SemanticNormalizer()
-    normalized_prompt, alphabet = normalizer.normalize_prompt(user_prompt)
-    
-    # Now parse the normalized prompt using the existing LogicSpec.from_prompt
-    # but with the extracted alphabet
-    logic_spec = LogicSpec.from_prompt(normalized_prompt)
-    
-    if logic_spec:
-        # Apply the extracted alphabet
-        logic_spec.alphabet = alphabet
-        return logic_spec
-    
-    return None
+    # from_prompt reads alphabet headers itself and rejects symbols outside them.
+    return LogicSpec.from_prompt(user_prompt)

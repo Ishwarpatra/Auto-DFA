@@ -5,21 +5,18 @@
 Deploy both frontend and backend services:
 
 ```bash
-# 1. Ensure Ollama is running on the host
-ollama serve
-
-# 2. Pull the required model
-ollama pull qwen2.5-coder:1.5b
-
-# 3. Start all services
+# 1. Start all services
 docker compose up -d --build
 
-# 4. Verify service health
+# 2. Verify service health
 curl http://localhost:8000/health
 ```
 
 - **Frontend**: http://localhost:5173
 - **Backend API**: http://localhost:8000
+
+Building a DFA from English needs no model, so nothing else has to be installed. Only
+image upload needs one: a local Ollama vision model or a cloud key (see below).
 
 ---
 
@@ -27,11 +24,14 @@ curl http://localhost:8000/health
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUTO_DFA_MODEL` | `qwen2.5-coder:1.5b` | Ollama model name |
+| `AUTO_DFA_MODEL` | `qwen2.5-coder:1.5b` | Ollama model for the command-line tool's optional repair; the web API does not call it |
 | `AUTO_DFA_MAX_PRODUCT_STATES` | `2000` | Max product DFA states (safety limit) |
 | `OLLAMA_URL` | `http://localhost:11434/api/generate` | Ollama API endpoint |
-| `GEMINI_API_KEY` | *(unset)* | Google Gemini API key for image-to-DFA vision pipeline |
-| `OPENROUTER_API_KEY` | *(unset)* | OpenRouter API key (fallback vision provider) |
+| `OLLAMA_VISION_MODEL` | *(unset)* | Image upload: a local model that reads pictures (uses the server in `OLLAMA_URL`). When set, no cloud reader is used |
+| `GEMINI_API_KEY` | *(unset)* | Image upload through Google Gemini; needs `GEMINI_VISION_MODEL` too |
+| `GEMINI_VISION_MODEL` | *(unset)* | Gemini model name(s), comma-separated |
+| `OPENROUTER_API_KEY` | *(unset)* | Image upload through OpenRouter; needs `OPENROUTER_VISION_MODEL` too |
+| `OPENROUTER_VISION_MODEL` | *(unset)* | OpenRouter model name(s); a paid model costs money |
 | `API_HOST` | `0.0.0.0` | API bind address |
 | `API_PORT` | `8000` | API port |
 | `API_KEY` | *(unset = auth disabled)* | Set to enable API key authentication |
@@ -56,7 +56,12 @@ curl http://localhost:8000/health
 
 3. **Rate limiting** is enabled by default:
    - `/generate`: 10 requests/minute per IP
+   - All requests that send data: 1800/minute per IP, counted before the body is read,
+     so refused requests count too. After 30 wrong API keys a minute the answer is 429,
+     but the right key is still accepted, so that one person cannot lock out others on
+     the same address. This does not stop key guessing: use a long random `API_KEY`.
    - `/reverse-engineer`: 10 requests/minute per IP
+   - `/reverse-engineer/confirm`: 30 requests/minute per IP
    - `/health`: 60 requests/minute per IP
 
 4. **Input sanitization** is enforced:
@@ -114,7 +119,7 @@ Every `/generate` response includes a timing breakdown:
 
 ## Backup Strategy
 
-Auto-DFA is stateless except for cache and output artifacts:
+Auto-DFA is stateless except for output artifacts:
 
 | Data | Location | Backup Method |
 |---|---|---|
@@ -134,9 +139,9 @@ volumes:
 
 ## Scaling Notes
 
-- The backend forward pipeline is CPU-bound during local Ollama inference. Scale horizontally with multiple workers:
+- Building a DFA is CPU-bound. To use more than one core, run several workers:
   ```bash
   uvicorn api:app --workers 4 --host 0.0.0.0 --port 8000
   ```
 - The frontend is compiled into static assets served via Nginx.
-- For higher inference throughput, run Ollama on GPU hardware or configure Gemini API keys for cloud acceleration.
+- Image upload is experimental and its accuracy is unmeasured (README, "Image upload"). With Docker, a local model runs on the host: on Linux, Ollama must listen on an address the containers can reach.

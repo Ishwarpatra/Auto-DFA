@@ -1,0 +1,6 @@
+{
+ "kind": "refuse",
+ "set": "score",
+ "expect": "refused",
+ "why": "an epsilon arrow"
+}
