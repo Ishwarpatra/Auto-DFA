@@ -6,6 +6,7 @@ circles and every arrow. Everything that decides the machine happens here, and
 nothing is guessed or filled in. A picture that does not describe one DFA gives
 a reason instead of a machine.
 """
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -26,7 +27,9 @@ MESSAGES = {
     "no_states": "No states were found.",
     "too_many_states": f"More than {MAX_STATES} states are not supported.",
     "too_many_symbols": f"More than {MAX_ALPHABET} symbols are not supported.",
-    "bad_state_name": f"A state has no name, or a name longer than {MAX_NAME_LENGTH} characters.",
+    "bad_state_name": (
+        f"A state name must be 1 to {MAX_NAME_LENGTH} plain letters, digits, punctuation marks or spaces."
+    ),
     "duplicate_state": "Two states have the same name.",
     "unknown_state": "An arrow, the start arrow or an accepting mark names a state that is not in the diagram.",
     "no_start_arrow": "No start arrow was found.",
@@ -34,7 +37,7 @@ MESSAGES = {
     "no_arrows": "No arrows between states were found.",
     "arrow_without_label": "An arrow has no symbol.",
     "epsilon_arrow": "There is an epsilon arrow. Only DFAs can be read from a picture.",
-    "bad_symbol": "A symbol is not a single character of the alphabet.",
+    "bad_symbol": "A symbol must be one plain letter, digit or punctuation mark of the alphabet.",
     "two_arrows": "Two arrows for one symbol leave the same state, so this is not a DFA.",
     "missing_arrow": "No arrow for this symbol leaves this state, so such a string is rejected.",
 }
@@ -42,6 +45,25 @@ MESSAGES = {
 Problem = Dict[str, str]
 # (source, target, symbols on the arrow)
 Edge = Tuple[str, str, List[str]]
+
+
+def plain(text: str) -> str:
+    """One spelling for characters that mean the same, such as fullwidth digits."""
+    return unicodedata.normalize("NFKC", text).strip()
+
+
+def is_visible(text: str) -> bool:
+    """
+    Only printable ASCII. Anything else may be invisible, look like another
+    character, or stand for "nothing", and two states could look the same.
+    """
+    return all(" " <= character <= "~" for character in text)
+
+
+def shown(text: str) -> str:
+    """Text from the picture, safe to send back: other characters as their code."""
+    codes = "".join(c if is_visible(c) else f"<U+{ord(c):04X}>" for c in text[:MAX_NAME_LENGTH])
+    return codes[:MAX_NAME_LENGTH]
 
 
 def problem(code: str, **where: str) -> Problem:
@@ -105,7 +127,7 @@ def build_dfa(reading: Reading) -> DFA:
         raise DiagramRefused([problem("not_a_diagram")])
     # A label "0,1" is one arrow that reads either symbol.
     edges = [
-        (arrow.source, arrow.target, [part for label in arrow.symbols for part in label.split(",")])
+        (arrow.source, arrow.target, [part for label in arrow.symbols for part in plain(label).split(",")])
         for arrow in reading.arrows
     ]
     return assemble(reading.states, reading.start_states, reading.accept_states, edges)
@@ -124,7 +146,7 @@ def assemble(
     The alphabet is the symbols on the arrows, unless one is given. Missing
     arrows are left missing.
     """
-    states = [name.strip() for name in states]
+    states = [plain(name) for name in states]
     if not states:
         raise DiagramRefused([problem("no_states")])
     if len(states) > MAX_STATES:
@@ -133,19 +155,19 @@ def assemble(
     found: List[Problem] = []
 
     def report(code: str, **where: str) -> None:
-        entry = problem(code, **{key: value[:MAX_NAME_LENGTH] for key, value in where.items()})
+        entry = problem(code, **{key: shown(value) for key, value in where.items()})
         # Capped here too: a long input must not make this search itself slow.
         if len(found) < MAX_PROBLEMS and entry not in found:
             found.append(entry)
 
     known = set(states)
-    if any(not name or len(name) > MAX_NAME_LENGTH for name in states):
+    if any(not name or len(name) > MAX_NAME_LENGTH or not is_visible(name) for name in states):
         report("bad_state_name")
     if len(known) != len(states):
         report("duplicate_state")
 
-    starts = sorted({name.strip() for name in starts})
-    accepting = {name.strip() for name in accepts}
+    starts = sorted({plain(name) for name in starts})
+    accepting = {plain(name) for name in accepts}
     if not starts:
         report("no_start_arrow")
     elif len(starts) > 1:
@@ -157,7 +179,7 @@ def assemble(
     def is_symbol(symbol: str) -> bool:
         if symbol.lower() in EPSILON_LABELS:
             report("epsilon_arrow")
-        elif len(symbol) != 1:
+        elif len(symbol) != 1 or not is_visible(symbol):
             report("bad_symbol", symbol=symbol)
         else:
             return True
@@ -165,20 +187,20 @@ def assemble(
 
     declared = None
     if alphabet is not None:
-        declared = {symbol for symbol in (s.strip() for s in alphabet) if is_symbol(symbol)}
+        declared = {symbol for symbol in (plain(s) for s in alphabet) if is_symbol(symbol)}
 
     if not edges:
         report("no_arrows")
     transitions: Dict[str, Dict[str, str]] = {name: {} for name in states}
     used = set()
     for source, target, symbols in edges:
-        source, target = source.strip(), target.strip()
+        source, target = plain(source), plain(target)
         for name in (source, target):
             if name not in known:
                 report("unknown_state", state=name)
         if not symbols:
             report("arrow_without_label")
-        for symbol in (s.strip() for s in symbols):
+        for symbol in (plain(s) for s in symbols):
             if not is_symbol(symbol):
                 continue
             if declared is not None and symbol not in declared:

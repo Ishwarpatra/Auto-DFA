@@ -49,6 +49,16 @@ def is_exact(read, truth: dict) -> bool:
     )
 
 
+def gaps(truth: dict) -> set:
+    """The (state, symbol) pairs with no arrow in the picture itself."""
+    return {
+        (state, symbol)
+        for state in truth["states"]
+        for symbol in truth["alphabet"]
+        if symbol not in truth["transitions"].get(state, {})
+    }
+
+
 def outcome(case: dict, agent: VisionAgent) -> str:
     data = case["image"].read_bytes()
     try:
@@ -59,9 +69,13 @@ def outcome(case: dict, agent: VisionAgent) -> str:
     except ReaderUnavailable:
         return "no answer"
     # A "refuse" picture has no right machine.
-    if "dfa" in case and is_exact(read, case["dfa"]):
+    if "dfa" not in case:
+        return "silently wrong"
+    if is_exact(read, case["dfa"]):
         return "exact"
-    return "wrong, gaps listed" if missing_arrows(read) else "silently wrong"
+    # A gap the picture has too warns nobody: the user expects to see it listed.
+    listed = {(gap["state"], gap["symbol"]) for gap in missing_arrows(read)}
+    return "wrong, gaps listed" if listed - gaps(case["dfa"]) else "silently wrong"
 
 
 def run(cases: list, agent: VisionAgent, runs: int) -> list:

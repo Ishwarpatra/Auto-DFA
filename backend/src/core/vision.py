@@ -1,5 +1,4 @@
 """The agent behind image upload: ask a model what a DFA diagram shows."""
-import json
 import logging
 import os
 import time
@@ -8,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from .diagram_reading import READING_SCHEMA, DiagramRefused, Reading, build_dfa, problem
 from .models import DFA
-from .providers import REQUEST_TIMEOUT
+from .providers import REQUEST_TIMEOUT, parse_reply
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +121,7 @@ class VisionAgent:
                     mime_type=mime_type, timeout=remaining, schema=READING_SCHEMA,
                 )
                 if isinstance(reply, str):
-                    reply = json.loads(reply.replace("```json", "").replace("```", "").strip())
+                    reply = parse_reply(reply)
                 reading = Reading.model_validate(reply)
             except ValueError as error:  # pydantic's ValidationError is one
                 garbled = True

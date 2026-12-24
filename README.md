@@ -161,9 +161,11 @@ Nothing is used until it is named. Set one of:
 
 | Reader | Settings | Where the picture goes |
 |---|---|---|
-| Ollama | `OLLAMA_VISION_MODEL` (and `OLLAMA_URL` if it is not on this machine) | stays on your Ollama server; the two below are then not used |
+| Ollama | `OLLAMA_VISION_MODEL` (and `OLLAMA_URL` if it is not on this machine) | to your Ollama server; the two below are then not used |
 | Gemini | `GEMINI_API_KEY` and `GEMINI_VISION_MODEL` | Google |
 | OpenRouter | `OPENROUTER_API_KEY` and `OPENROUTER_VISION_MODEL` | OpenRouter |
+
+With Ollama, name a model that you have downloaded and that runs on your own server. Ollama also offers cloud models, which it runs on its own computers: with one of those, the picture leaves your server even though the request goes to it first. The app does not check which kind you named.
 
 Model names may be a comma-separated list, tried in order within one 50-second limit. A local model on a computer without a graphics card may well be too slow for that limit. Cloud models may cost money, and may keep and review what is sent: do not send students' uploads to one unless every user is 18 or over and the account is on a paid tier.
 

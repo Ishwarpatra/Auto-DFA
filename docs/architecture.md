@@ -54,7 +54,7 @@ diagram_reading.check_machine -> GrammarBuilder, example_strings
 - One time limit covers every attempt. The next model is tried only when one fails or replies with the wrong shape; a well-formed reading is final, even if refused.
 
 ### Phase 2: Construction (code)
-- `core/diagram_reading.py` refuses two arrows for one symbol, epsilon, no or several start arrows, more than 30 states, unknown states and symbols longer than one character. It lists missing arrows and leaves them missing.
+- `core/diagram_reading.py` refuses two arrows for one symbol, epsilon, no or several start arrows, more than 30 states, unknown states, and, after NFKC normalization, any name or symbol that is not printable ASCII or a symbol longer than one character. It lists missing arrows and leaves them missing.
 
 ### Phase 3: Confirmation, then formalization (code)
 - Nothing read from a picture is marked `valid`, and there is no model-written description: nothing could check either.

@@ -14,6 +14,28 @@ from urllib.parse import urlsplit
 
 # Seconds one vision call may take before it is abandoned.
 REQUEST_TIMEOUT = 50
+# Far more than a 30-state diagram needs, with room for a model that thinks first.
+MAX_REPLY_TOKENS = 16384
+MAX_REPLY_CHARS = 100_000
+
+
+def _no_repeated_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("The reply names a field twice.")
+    return found
+
+
+def parse_reply(content: str) -> Any:
+    """A model's reply as JSON. ValueError for anything that cannot be read in one way only."""
+    if len(content) > MAX_REPLY_CHARS:
+        raise ValueError("The reply is too long.")
+    # Some models fence the JSON as Markdown even when told not to.
+    content = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
+    try:
+        return json.loads(content, object_pairs_hook=_no_repeated_keys)
+    except RecursionError:
+        raise ValueError("The reply is nested too deeply.") from None
 
 
 class VisionProvider(ABC):
@@ -43,12 +65,40 @@ class OpenAICompatibleProvider(VisionProvider):
     # The environment variable that names the models, comma-separated.
     models_variable: str
     headers: Dict[str, str] = {}
+    # Whether proxy settings in the environment apply to this service.
+    use_proxies = True
 
     def __init__(self, api_key: str):
-        from openai import OpenAI
+        from openai import DefaultHttpxClient, OpenAI
         self.api_key = api_key
+        extra = self.headers
+
+        def send_only_our_headers(request) -> None:
+            # The library adds OPENAI_ORG_ID, OPENAI_PROJECT_ID and OPENAI_CUSTOM_HEADERS
+            # from the environment, whoever the request is for.
+            kept = {
+                name: request.headers[name]
+                for name in ("host", "content-length", "accept-encoding", "connection")
+                if name in request.headers
+            }
+            request.headers.clear()
+            request.headers.update({
+                **kept,
+                "content-type": "application/json",
+                "accept": "application/json",
+                "authorization": f"Bearer {api_key}",
+                "user-agent": "auto-dfa",
+                **extra,
+            })
+
+        # No redirects: the picture and the key go to the address above and nowhere else.
+        http_client = DefaultHttpxClient(
+            trust_env=self.use_proxies,
+            follow_redirects=False,
+            event_hooks={"request": [send_only_our_headers]},
+        )
         # The client retries twice by default, which would triple the wait.
-        self.client = OpenAI(base_url=self.base_url, api_key=api_key, max_retries=0)
+        self.client = OpenAI(base_url=self.base_url, api_key=api_key, max_retries=0, http_client=http_client)
 
     def get_models(self) -> List[str]:
         names = os.environ.get(self.models_variable, "").split(",")
@@ -63,8 +113,8 @@ class OpenAICompatibleProvider(VisionProvider):
             if schema else {"type": "json_object"}
         )
         response = self.client.chat.completions.create(
-            extra_headers=self.headers,
             model=model,
+            max_tokens=MAX_REPLY_TOKENS,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {
@@ -78,9 +128,7 @@ class OpenAICompatibleProvider(VisionProvider):
             response_format=response_format,  # type: ignore[call-overload]
             timeout=timeout,
         )
-        content = (response.choices[0].message.content or "").strip()
-        # Some models fence the JSON as Markdown even when told not to.
-        return json.loads(content.removeprefix("```json").removeprefix("```").removesuffix("```"))
+        return parse_reply(response.choices[0].message.content or "")
 
 
 class GeminiProvider(OpenAICompatibleProvider):
@@ -102,6 +150,8 @@ class OllamaProvider(OpenAICompatibleProvider):
     """A model on this machine or one of yours, through Ollama."""
 
     models_variable = "OLLAMA_VISION_MODEL"
+    # A proxy would receive every picture meant for this server.
+    use_proxies = False
 
     def __init__(self):
         # OLLAMA_URL is the setting the command-line repair tool uses: only its server is taken.

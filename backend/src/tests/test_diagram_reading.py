@@ -9,6 +9,8 @@ import json
 import logging
 import random
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
+import core.providers
 from core.diagram_reading import check_machine, example_strings, image_type
 from core.models import DFA
 from core.providers import VisionProvider
@@ -322,7 +325,11 @@ def test_each_cloud_service_is_asked_for_the_models_named(openai_library, monkey
     create.side_effect = [ConnectionError("down"), create.return_value]
     assert read_with_settings().status_code == 200
     assert models_asked(openai_library) == ["first-model", "second-model"]
-    assert openai_library.OpenAI.call_args.kwargs == {"base_url": address, "api_key": "test-key", "max_retries": 0}
+    assert openai_library.OpenAI.call_args.kwargs == {
+        "base_url": address, "api_key": "test-key", "max_retries": 0,
+        "http_client": openai_library.DefaultHttpxClient.return_value,
+    }
+    assert openai_library.DefaultHttpxClient.call_args.kwargs["follow_redirects"] is False
     sent = create.call_args.kwargs
     assert sent["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
     assert sent["response_format"]["json_schema"]["schema"]["required"][-1] == "arrows"
@@ -602,3 +609,205 @@ def test_a_long_list_of_faults_is_cut_short():
     response = confirm(machine(accept_states=[f"ghost{i}" for i in range(2000)]))
     assert response.status_code == 422
     assert len(response.json()["detail"]["problems"]) == 20
+
+
+# ---------------------------------------------------------------------------
+# What is sent, and where: the real client library against servers on this machine
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def local_server():
+    """Start servers on 127.0.0.1 that record each request and answer as told."""
+    started = []
+
+    def start(status=200, content=None, headers=()):
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["content-length"]))
+                received.append({"path": self.path, "headers": dict(self.headers), "body": body})
+                message = {"role": "assistant", "content": content or json.dumps(reading())}
+                answer = json.dumps({
+                    "id": "x", "object": "chat.completion", "created": 0, "model": "m",
+                    "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+                }).encode()
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started.append(server)
+        return f"http://127.0.0.1:{server.server_port}", received
+
+    yield start
+    for server in started:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def bare_environment(monkeypatch):
+    for name in (*SETTINGS, "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
+def test_a_local_reading_never_goes_through_a_proxy(local_server, bare_environment, monkeypatch):
+    ollama, at_ollama = local_server()
+    proxy, at_proxy = local_server()
+    monkeypatch.setenv("OLLAMA_VISION_MODEL", "local-model")
+    monkeypatch.setenv("OLLAMA_URL", ollama)
+    monkeypatch.setenv("HTTP_PROXY", proxy)
+    assert read_with_settings().status_code == 200
+    assert at_proxy == [] and len(at_ollama) == 1
+
+
+def test_a_local_server_cannot_send_the_picture_elsewhere(local_server, bare_environment, monkeypatch):
+    other, at_other = local_server()
+    ollama, at_ollama = local_server(status=307, headers=[("location", f"{other}/v1/chat/completions")])
+    monkeypatch.setenv("OLLAMA_VISION_MODEL", "local-model")
+    monkeypatch.setenv("OLLAMA_URL", ollama)
+    assert read_with_settings().status_code == 503
+    assert at_other == [] and len(at_ollama) == 1
+
+
+OUR_HEADERS = {
+    "host", "content-length", "content-type", "accept", "accept-encoding", "connection",
+    "authorization", "user-agent", "http-referer", "x-title",
+}
+
+
+@pytest.mark.parametrize("name", ["GeminiProvider", "OpenRouterProvider", "OllamaProvider"])
+def test_openai_settings_in_the_environment_are_not_sent(local_server, bare_environment, monkeypatch, name):
+    address, received = local_server()
+    monkeypatch.setenv("OPENAI_ORG_ID", "org-private")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "proj-private")
+    monkeypatch.setenv("OPENAI_ADMIN_KEY", "admin-private")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "X-Secret: header-private\nAuthorization: Bearer token-private")
+    kind = getattr(core.providers, name)
+    if name == "OllamaProvider":
+        monkeypatch.setenv("OLLAMA_URL", address)
+        provider, key = kind(), "ollama"
+    else:
+        monkeypatch.setattr(kind, "base_url", f"{address}/v1")
+        provider, key = kind("our-key"), "our-key"
+    provider.call("m", "system", "text", "AAAA")
+    headers = {k.lower(): v for k, v in received[0]["headers"].items()}
+    assert "private" not in str(headers)
+    assert set(headers) <= OUR_HEADERS
+    assert headers["authorization"] == f"Bearer {key}"
+    assert json.loads(received[0]["body"])["max_tokens"] == 16384
+
+
+# ---------------------------------------------------------------------------
+# A reply is read strictly, and only up to a size
+# ---------------------------------------------------------------------------
+
+BAD_TEXT = {
+    # The second list would silently replace the first.
+    "arrows twice": json.dumps(reading())[:-1] + ', "arrows": [{"from": "q0", "to": "q0", "symbols": ["0"]}]}',
+    "key twice inside an arrow": json.dumps(reading()).replace('"to": "q0"', '"to": "q1", "to": "q0"', 1),
+    "nested too deeply": "[" * 60_000 + "]" * 60_000,
+    "too long": json.dumps(reading()) + " " * 100_000,
+}
+
+
+@pytest.mark.parametrize("content", BAD_TEXT.values(), ids=BAD_TEXT.keys())
+@pytest.mark.parametrize("through", ["service", "provider"])
+def test_a_reply_that_cannot_be_trusted_is_a_422(local_server, bare_environment, monkeypatch, content, through):
+    if through == "service":
+        address, _ = local_server(content=content)
+        monkeypatch.setenv("OLLAMA_VISION_MODEL", "local-model")
+        monkeypatch.setenv("OLLAMA_URL", address)
+        response = read_with_settings()
+    else:
+        response = upload(Fake(content))
+    assert response.status_code == 422
+    assert response.json()["detail"]["problems"][0]["code"] == "unreadable"
+
+
+# ---------------------------------------------------------------------------
+# Names and symbols: only characters a student can see and tell apart
+# ---------------------------------------------------------------------------
+
+UNSEEN = {
+    "element of": "\u2208",
+    "empty set": "\u2205",
+    "zero width space": "\u200b",
+    "lone surrogate": "\ud800",
+    "hangul filler": "\u3164",
+    "greek omicron": "\u03bf",
+    "control": "\x07",
+}
+
+
+@pytest.mark.parametrize("character", UNSEEN.values(), ids=UNSEEN.keys())
+@pytest.mark.parametrize("through", ["reading", "confirm"])
+def test_an_unseen_or_lookalike_character_is_refused(character, through):
+    hidden = f"q0{character}"
+    if through == "reading":
+        symbol = upload(Fake(reading(arrows=[arrow("q0", "q1", character)])))
+        state = upload(Fake(reading(states=["q0", "q1", hidden])))
+        named = upload(Fake(reading(accept_states=[hidden])))
+    else:
+        symbol = confirm_raw(machine(alphabet=["0", "1", character]))
+        state = confirm_raw(machine(states=["q0", "q1", hidden]))
+        named = confirm_raw(machine(start_state=hidden))
+    for response, code in ((symbol, "bad_symbol"), (state, "bad_state_name"), (named, "unknown_state")):
+        assert response.status_code == 422, response.text
+        assert code in [p["code"] for p in response.json()["detail"]["problems"]]
+
+
+def confirm_raw(dfa):
+    """As confirm(), but a lone surrogate can only travel as a JSON escape."""
+    return TestClient(api.app).post(
+        "/reverse-engineer/confirm",
+        content=json.dumps({"dfa": dfa}),
+        headers={"Content-Type": "application/json"},
+    )
+
+
+@pytest.mark.parametrize("label", ["\U0001d700", "\u03f5", "\uff45\uff50\uff53"])
+def test_other_spellings_of_epsilon_are_seen_as_epsilon(label):
+    response = upload(Fake(reading(arrows=[arrow("q0", "q1", label)])))
+    assert response.json()["detail"]["problems"][0]["code"] == "epsilon_arrow"
+
+
+def test_compatibility_spellings_are_read_as_the_plain_characters():
+    # Fullwidth digits and comma, and a subscript in a state name.
+    seen = reading(
+        states=["q\u2080"], start_states=["q0"], accept_states=["q\u2080"],
+        arrows=[arrow("q0", "q\u2080", "\uff10\uff0c\uff11")],
+    )
+    dfa = upload(Fake(seen)).json()["dfa"]
+    assert dfa["states"] == ["q0"] and dfa["transitions"] == {"q0": {"0": "q0", "1": "q0"}}
+
+
+# ---------------------------------------------------------------------------
+# The accuracy script: a gap the picture has too warns nobody
+# ---------------------------------------------------------------------------
+
+PARTIAL = {**TRUTH, "dfa": machine(transitions={"q0": {"0": "q0", "1": "q1"}, "q1": {"0": "q0"}})}
+PARTIAL_ARROWS = [arrow("q0", "q0", "0"), arrow("q0", "q1", "1"), arrow("q1", "q0", "0")]
+
+
+@pytest.mark.parametrize("answer,reply,outcome", [
+    (PARTIAL, reading(arrows=PARTIAL_ARROWS), "exact"),
+    (PARTIAL, reading(arrows=PARTIAL_ARROWS, accept_states=["q0"]), "silently wrong"),
+    (PARTIAL, reading(arrows=PARTIAL_ARROWS[:2]), "wrong, gaps listed"),
+    (PARTIAL, reading(), "silently wrong"),  # an arrow that is not in the picture
+    (SHOULD_REFUSE, reading(arrows=PARTIAL_ARROWS), "silently wrong"),
+])
+def test_only_a_gap_the_picture_lacks_counts_as_flagged(evaluate, tmp_path, answer, reply, outcome):
+    case(tmp_path, "one", answer)
+    results = evaluate.run(evaluate.load_cases(tmp_path), VisionAgent(providers=[Fake(reply)]), runs=1)
+    assert [r["outcome"] for r in results] == [outcome]
