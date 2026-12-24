@@ -1,0 +1,381 @@
+"""
+What a machine has to remember, said in words.
+
+For each kind of condition there is a tracker: a small machine, written here and
+sharing nothing with the DFA builders, whose states are facts about the string
+read so far. explain.py runs it beside a finished DFA to find which facts are
+true in each DFA state.
+"""
+from typing import Any, Callable, Dict, Hashable, Iterable, List, NamedTuple, Optional, Tuple
+
+from ..models import LogicSpec
+from ..validator import DeterministicValidator
+
+# Longest list of beginnings written out in a fact ('"0", "01" or "011"').
+_MAX_LISTED = 3
+
+
+Sentences = Tuple[str, ...]
+
+
+class Tracker(NamedTuple):
+    start: Hashable
+    step: Callable[[Any, str], Any]
+    accepts: Callable[[Any], bool]
+    facts: Callable[[Any], Sentences]               # each true of every string that reaches the state
+    reason: Callable[[Any, str, Any], Optional[str]]  # why reading a symbol leads there
+    remember: Sentences
+
+
+class _Count(str):
+    """A sentence giving a number, or a lower bound for it, about one count."""
+    what: str
+    low: int
+    exact: bool
+
+    def __new__(cls, text: str, what: str, low: int, exact: bool = False) -> "_Count":
+        sentence = super().__new__(cls, text)
+        sentence.what, sentence.low, sentence.exact = what, low, exact
+        return sentence
+
+
+def _tightest(sentences: Iterable[str]) -> Sentences:
+    """Each sentence once, and of several about one count only the one that says most."""
+    listed = list(sentences)
+    best: Dict[str, _Count] = {}
+    for sentence in listed:
+        if isinstance(sentence, _Count):
+            known = best.get(sentence.what)
+            if known is None or (sentence.exact, sentence.low) > (known.exact, known.low):
+                best[sentence.what] = sentence
+    return tuple(dict.fromkeys(s for s in listed if not isinstance(s, _Count) or s == best[s.what]))
+
+
+def show(word: str) -> str:
+    """A string as a student reads it; the empty string is written as epsilon."""
+    return f'"{word}"' if word else "\u03b5"
+
+
+def _either(words: List[str]) -> str:
+    shown = [show(word) for word in words]
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " or " + shown[-1]
+
+
+def _count(number: int, symbol: Optional[str]) -> str:
+    if symbol is None:
+        return f"{number} symbol" + ("" if number == 1 else "s")
+    return f'{number} "{symbol}"' + ("" if number == 1 else "s")
+
+
+def _overlap(text: str, pattern: str) -> int:
+    """Length of the longest ending of text that is a beginning of pattern."""
+    for size in range(min(len(text), len(pattern)), 0, -1):
+        if text.endswith(pattern[:size]):
+            return size
+    return 0
+
+
+def _contains(pattern: str, wanted: bool) -> Tracker:
+    m, shown = len(pattern), show(pattern)
+
+    def step(state, symbol):
+        return m if state == m else _overlap(pattern[:state] + symbol, pattern)
+
+    def fact(state):
+        if state == m:
+            return f"{shown} has appeared."
+        if state == 0:
+            if m == 1:
+                return f"No {shown} yet."
+            if m - 1 <= _MAX_LISTED:
+                return f"No {shown} yet, and the string read does not end with " \
+                       f"{_either([pattern[:k] for k in range(1, m)])}."
+            return f"No {shown} yet, and no ending of the string read is a beginning of {shown}."
+        start = show(pattern[:state])
+        if m == 2:
+            return f"No {shown} yet, and the last symbol is {start}."
+        if state == m - 1:
+            return f"No {shown} yet, and the string read ends with {start}."
+        return f"No {shown} yet, and {start} is the longest beginning of {shown} that the string read ends with."
+
+    def reason(before, symbol, after):
+        if before == m:
+            return f"{shown} has already appeared, and reading more cannot change that."
+        if after == m:
+            return f"This completes {shown}."
+        if after == 0:
+            return f"This does not help to form {shown}."
+        start = show(pattern[:after])
+        if after > before:
+            return f"The string read now ends with {start}, which may be the start of {shown}."
+        return f"The ending {start} can still be the start of {shown}."
+
+    return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
+                   (f"Whether {shown} has appeared, and if not, how much of it the string read ends with.",))
+
+
+def _ends_with(pattern: str, wanted: bool) -> Tracker:
+    m, shown = len(pattern), show(pattern)
+
+    def step(state, symbol):
+        return _overlap(pattern[:state] + symbol, pattern)
+
+    def fact(state):
+        if state == m:
+            return f"The last symbol is {shown}." if m == 1 else f"The string read ends with {shown}."
+        if state == 0:
+            if m <= _MAX_LISTED:
+                return f"The string read does not end with {_either([pattern[:k] for k in range(1, m + 1)])}."
+            return f"No ending of the string read is a beginning of {shown}."
+        start = show(pattern[:state])
+        if m == 2:
+            return f"The string read ends with {start} but not with {shown}."
+        return f"{start} is the longest beginning of {shown} that the string read ends with."
+
+    def reason(before, symbol, after):
+        if after == m:
+            return f"The string read now ends with {shown}."
+        if after == 0:
+            return f"Now no ending of the string read is a beginning of {shown}."
+        return f"The string read now ends with {show(pattern[:after])}, which may be the start of {shown}."
+
+    return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
+                   (f"How much of {shown} the string read ends with.",))
+
+
+def _starts_with(pattern: str, wanted: bool) -> Tracker:
+    m, shown = len(pattern), show(pattern)
+    failed = -1
+
+    def step(state, symbol):
+        if state in (m, failed):
+            return state
+        return state + 1 if symbol == pattern[state] else failed
+
+    def fact(state):
+        if state == m:
+            return f"The string starts with {shown}."
+        if state == failed:
+            return f"The string does not start with {shown}, and reading more cannot change that."
+        if state == 0:
+            return "Nothing has been read yet."
+        return f"The string read is exactly {show(pattern[:state])}, the beginning of {shown}."
+
+    def reason(before, symbol, after):
+        if before == m:
+            return "The start is already right, so the rest does not matter."
+        if before == failed:
+            return "The start is already wrong, so nothing read later can repair it."
+        if after == failed:
+            return f'"{symbol}" is not the next symbol of {shown}, so the string does not start with it.'
+        if after == m:
+            return f"This completes the beginning {shown}."
+        return f'"{symbol}" is the next symbol of {shown}.'
+
+    return Tracker(0, step, lambda s: (s == m) == wanted, lambda s: (fact(s),), reason,
+                   (f"Whether the string still matches the beginning {shown}.",))
+
+
+def _counter(cap: int, symbol: Optional[str], accepts: Callable[[int], bool], at_cap: str) -> Tracker:
+    """Counts the symbols read (symbol None) or one of them, and stops at cap."""
+    def step(state, read):
+        return min(state + 1, cap) if symbol in (None, read) else state
+
+    what = "symbols" if symbol is None else f'"{symbol}"s'
+
+    def fact(state):
+        if state == cap:
+            return _Count(at_cap, what, cap)
+        return _Count(f"Exactly {_count(state, symbol)} read.", what, state, exact=True)
+
+    def reason(before, read, after):
+        if symbol is not None and read != symbol:
+            return f'"{read}" is not "{symbol}", so the count does not change.'
+        if before == cap:
+            return "The count is already past what matters, so it does not change."
+        return "One more symbol has been read." if symbol is None else f'One more "{symbol}" has been read.'
+
+    remember = _Count(f"How many {what} have been read, counting no further than {cap}.", f"counting {what}", cap)
+    return Tracker(0, step, accepts, lambda s: (fact(s),), reason, (remember,))
+
+
+def _modulo(k: int, r: int, symbol: Optional[str]) -> Tracker:
+    """The number of symbols read (symbol None), or of one of them, modulo k."""
+    what = "symbols" if symbol is None else f'"{symbol}"s'
+
+    def step(state, read):
+        return (state + 1) % k if symbol in (None, read) else state
+
+    def fact(state):
+        if k == 2:
+            return f"An {'odd' if state else 'even'} number of {what} has been read."
+        return f"The number of {what} read leaves remainder {state} when divided by {k}."
+
+    def reason(before, read, after):
+        if symbol is not None and read != symbol:
+            return f'"{read}" is not "{symbol}", so the count does not change.'
+        return "One more symbol has been read." if symbol is None else f'One more "{symbol}" has been read.'
+
+    remember = (f"Whether the number of {what} read is even or odd." if k == 2
+                else f"The remainder of the number of {what} read when divided by {k}.")
+    return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason, (remember,))
+
+
+def _value(alphabet: List[str], k: int, wanted: bool) -> Tracker:
+    """The string read as a number, modulo k. The empty string counts as 0."""
+    base, digit = DeterministicValidator._radix(alphabet)
+    named = {2: "binary", 10: "decimal"}.get(base, f"base-{base}")
+
+    def step(state, symbol):
+        return (state * base + digit[symbol]) % k
+
+    def fact(state):
+        return f"Read as a {named} number, the string so far leaves remainder {state} when divided by {k}."
+
+    def reason(before, symbol, after):
+        return (f'Appending "{symbol}" turns the value v into {base}v + {digit[symbol]}, '
+                f"so the remainder goes from {before} to {after}.")
+
+    return Tracker(0, step, lambda s: (s == 0) == wanted, lambda s: (fact(s),), reason,
+                   (f"The remainder of the number read so far when divided by {k}.",))
+
+
+def _product(wanted_even: bool) -> Tracker:
+    def step(state, symbol):
+        return state or int(symbol) % 2 == 0
+
+    def fact(state):
+        return "An even digit has been read." if state else "No even digit has been read."
+
+    def reason(before, symbol, after):
+        if int(symbol) % 2 == 0:
+            return f'"{symbol}" is an even digit, so the product is even from now on.'
+        return f'"{symbol}" is odd, so whether the product is even does not change.'
+
+    return Tracker(False, step, lambda s: s == wanted_even, lambda s: (fact(s),), reason,
+                   ("Whether an even digit has been read.",))
+
+
+def _combined(kind: str, parts: List[Tracker]) -> Tracker:
+    if not parts:
+        raise ValueError(f"{kind} without conditions")
+
+    def accepts(state):
+        verdicts = [part.accepts(s) for part, s in zip(parts, state)]
+        if kind == "NOT":
+            return not verdicts[0]
+        return all(verdicts) if kind == "AND" else any(verdicts)
+
+    return Tracker(
+        tuple(part.start for part in parts),
+        lambda state, symbol: tuple(part.step(s, symbol) for part, s in zip(parts, state)),
+        accepts,
+        lambda state: _tightest(f for part, s in zip(parts, state) for f in part.facts(s)),
+        lambda before, symbol, after: None,
+        _tightest(sentence for part in parts for sentence in part.remember),
+    )
+
+
+_NEGATED_PATTERN = {"NOT_CONTAINS": _contains, "NOT_ENDS_WITH": _ends_with, "NOT_STARTS_WITH": _starts_with}
+_PATTERN = {"CONTAINS": _contains, "ENDS_WITH": _ends_with, "STARTS_WITH": _starts_with}
+
+
+def tracker_for(spec: LogicSpec, alphabet: List[str]) -> Tracker:
+    """The tracker of a condition. Raises ValueError if there is none."""
+    kind, target = spec.logic_type, spec.target or ""
+    if kind in ("AND", "OR", "NOT"):
+        return _combined(kind, [tracker_for(child, alphabet) for child in spec.children])
+    if kind in _PATTERN:
+        return _PATTERN[kind](target, True)
+    if kind in _NEGATED_PATTERN:
+        return _NEGATED_PATTERN[kind](target, False)
+    if kind == "NO_CONSECUTIVE":
+        return _contains(target * 2, False)
+    if kind == "EXACT_LENGTH":
+        n = int(target)
+        return _counter(n + 1, None, lambda s: s == n, f"More than {_count(n, None)} read.")
+    if kind == "MIN_LENGTH":
+        n = int(target)
+        return _counter(n, None, lambda s: s == n, f"At least {_count(n, None)} read.")
+    if kind == "MAX_LENGTH":
+        n = int(target)
+        return _counter(n + 1, None, lambda s: s <= n, f"More than {_count(n, None)} read.")
+    if kind in ("MIN_COUNT", "MAX_COUNT"):
+        symbol, text = target.split(":")
+        n = int(text)
+        if kind == "MIN_COUNT":
+            return _counter(n, symbol, lambda s: s == n, f"At least {_count(n, symbol)} read.")
+        return _counter(n + 1, symbol, lambda s: s <= n, f"More than {_count(n, symbol)} read.")
+    if kind == "LENGTH_MOD":
+        r, k = (int(part) for part in target.split(":"))
+        return _modulo(k, r, None)
+    if kind == "COUNT_MOD":
+        symbol, r_text, k_text = target.split(":")
+        return _modulo(int(k_text), int(r_text), symbol)
+    if kind in ("EVEN_COUNT", "ODD_COUNT"):
+        return _modulo(2, int(kind == "ODD_COUNT"), target)
+    if kind in ("DIVISIBLE_BY", "NOT_DIVISIBLE_BY"):
+        return _value(alphabet, int(target), kind == "DIVISIBLE_BY")
+    if kind == "EVEN_NUMBER":
+        return _value(alphabet, 2, True)
+    if kind in ("PRODUCT_EVEN", "PRODUCT_ODD"):
+        return _product(kind == "PRODUCT_EVEN")
+    raise ValueError(f"There is no explanation for this kind of condition: {kind}.")
+
+
+# ---------------------------------------------------------------------------
+# The language, as one sentence
+# ---------------------------------------------------------------------------
+
+def _condition(spec: LogicSpec) -> str:
+    """The condition as words that follow "strings that"."""
+    kind, target = spec.logic_type, spec.target or ""
+    if kind in ("AND", "OR"):
+        parts = [f"({_condition(c)})" if c.children else _condition(c) for c in spec.children]
+        return f" {kind.lower()} ".join(parts)
+    if kind == "NOT":
+        return f"do not ({_condition(spec.children[0])})"
+    words: Dict[str, str] = {
+        "STARTS_WITH": "start with", "NOT_STARTS_WITH": "do not start with",
+        "ENDS_WITH": "end with", "NOT_ENDS_WITH": "do not end with",
+        "CONTAINS": "contain", "NOT_CONTAINS": "do not contain",
+    }
+    if kind in words:
+        return f"{words[kind]} {show(target)}"
+    if kind == "NO_CONSECUTIVE":
+        return f"do not contain {show(target * 2)}"
+    if kind in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
+        bound = {"EXACT_LENGTH": "exactly", "MIN_LENGTH": "at least", "MAX_LENGTH": "at most"}[kind]
+        return f"have length {bound} {int(target)}"
+    if kind in ("MIN_COUNT", "MAX_COUNT"):
+        symbol, text = target.split(":")
+        bound = "at least" if kind == "MIN_COUNT" else "at most"
+        return f"have {bound} {_count(int(text), symbol)}"
+    if kind in ("LENGTH_MOD", "COUNT_MOD"):
+        parts_of = target.split(":")
+        r, k = int(parts_of[-2]), int(parts_of[-1])
+        if kind == "LENGTH_MOD":
+            if k == 2:
+                return f"have {'odd' if r else 'even'} length"
+            return f"have a length that leaves remainder {r} when divided by {k}"
+        if k == 2:
+            return f'have an {"odd" if r else "even"} number of "{parts_of[0]}"s'
+        return f'have a number of "{parts_of[0]}"s that leaves remainder {r} when divided by {k}'
+    if kind in ("EVEN_COUNT", "ODD_COUNT"):
+        return f'have an {"even" if kind == "EVEN_COUNT" else "odd"} number of "{target}"s'
+    if kind in ("DIVISIBLE_BY", "NOT_DIVISIBLE_BY", "EVEN_NUMBER"):
+        base = DeterministicValidator._radix(spec.alphabet)[0]
+        named = {2: "binary", 10: "decimal"}.get(base, f"base-{base}")
+        verb = "are not" if kind == "NOT_DIVISIBLE_BY" else "are"
+        k = 2 if kind == "EVEN_NUMBER" else int(target)
+        return f"{verb}, read as {named} numbers, divisible by {k}"
+    if kind in ("PRODUCT_EVEN", "PRODUCT_ODD"):
+        return f"have an {'even' if kind == 'PRODUCT_EVEN' else 'odd'} product of digits"
+    raise ValueError(f"There is no description for this kind of condition: {kind}.")
+
+
+def describe(spec: LogicSpec) -> str:
+    """The language of a spec as one sentence."""
+    symbols = sorted(spec.alphabet)
+    strings = "Strings of 0s and 1s" if symbols == ["0", "1"] else f"Strings over {{{', '.join(symbols)}}}"
+    return f"{strings} that {_condition(spec)}."

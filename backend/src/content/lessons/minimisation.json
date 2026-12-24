@@ -1,0 +1,164 @@
+[
+  {
+    "id": "minimisation-basics",
+    "topic": "minimisation",
+    "title": "Minimising a DFA",
+    "reviewed": false,
+    "blocks": [
+      {
+        "heading": "Why minimise"
+      },
+      {
+        "text": "Two different DFAs can accept exactly the same language. A minimal DFA for a language has the fewest states of all DFAs that accept it. A regular language has only one minimal DFA with every arrow, apart from the names of its states.",
+        "claims": [
+          "min-01",
+          "min-02",
+          "min-03"
+        ]
+      },
+      {
+        "heading": "Step 1: remove unreachable states"
+      },
+      {
+        "text": "A state is unreachable if no string leads to it from the start state. Removing unreachable states does not change the language.",
+        "claims": [
+          "min-04",
+          "min-05"
+        ]
+      },
+      {
+        "heading": "Step 2: find the states that behave the same"
+      },
+      {
+        "text": "Two states p and q are equivalent if, for every string w, reading w from p ends in an accepting state exactly when reading w from q does. If some string is accepted from one of them and rejected from the other, they are distinguishable, and that string is called a distinguishing string.",
+        "claims": [
+          "min-06",
+          "min-07"
+        ]
+      },
+      {
+        "text": "The table-filling method marks every pair of distinguishable states. First mark each pair in which one state is accepting and the other is not, because the empty string tells them apart. Then mark a pair p, q if some symbol leads from p and from q to a pair that is already marked. Repeat this round after round until a round marks nothing new. The pairs that are still unmarked are equivalent.",
+        "claims": [
+          "min-08",
+          "min-09",
+          "min-10",
+          "min-11",
+          "min-12"
+        ]
+      },
+      {
+        "heading": "Step 3: merge"
+      },
+      {
+        "text": "Merge each group of equivalent states into one state, and point each arrow at the group that holds its old target. The states in a group are either all accepting or all non-accepting, and the merged state is the same kind. The new start state is the group that holds the old start state.",
+        "claims": [
+          "min-13",
+          "min-14",
+          "min-15"
+        ]
+      },
+      {
+        "heading": "Worked example: binary numbers divisible by 4"
+      },
+      {
+        "text": "This machine reads a binary number and keeps its remainder after division by 4, counting the empty string as 0.",
+        "claims": [
+          "min-16"
+        ]
+      },
+      {
+        "minimise": {
+          "states": [
+            "r0",
+            "r1",
+            "r2",
+            "r3"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "r0",
+          "accept_states": [
+            "r0"
+          ],
+          "transitions": {
+            "r0": {
+              "0": "r0",
+              "1": "r1"
+            },
+            "r1": {
+              "0": "r2",
+              "1": "r3"
+            },
+            "r2": {
+              "0": "r0",
+              "1": "r1"
+            },
+            "r3": {
+              "0": "r2",
+              "1": "r3"
+            }
+          }
+        }
+      },
+      {
+        "text": "States r1 and r3 are both non-accepting and go to the same state on every symbol, so no string can tell them apart.",
+        "claims": [
+          "min-17"
+        ]
+      },
+      {
+        "heading": "Worked example: an unreachable state"
+      },
+      {
+        "text": "In this machine no string leads from the start state to q2, so q2 is removed before the table is filled.",
+        "claims": [
+          "min-18"
+        ]
+      },
+      {
+        "minimise": {
+          "states": [
+            "q0",
+            "q1",
+            "q2"
+          ],
+          "alphabet": [
+            "0",
+            "1"
+          ],
+          "start_state": "q0",
+          "accept_states": [
+            "q1"
+          ],
+          "transitions": {
+            "q0": {
+              "0": "q1",
+              "1": "q0"
+            },
+            "q1": {
+              "0": "q1",
+              "1": "q0"
+            },
+            "q2": {
+              "0": "q0",
+              "1": "q1"
+            }
+          }
+        }
+      },
+      {
+        "heading": "A link to the Myhill-Nerode theorem"
+      },
+      {
+        "text": "Put two strings in the same class if, whatever string is added to the end of both, the results are both in the language or both outside it. The Myhill-Nerode theorem says that a language is regular exactly when there are finitely many such classes. For a regular language, the number of classes equals the number of states of its minimal DFA with every arrow.",
+        "claims": [
+          "min-19",
+          "min-20",
+          "min-21"
+        ]
+      }
+    ]
+  }
+]

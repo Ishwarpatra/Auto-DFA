@@ -154,3 +154,21 @@ A configuration must be hashable, and one symbol is one character.
 6. **Diagram**: `frontend/src/diagramLayout.js` groups edges by their end states. Each type supplies its edge label: `a`, `a` or `ε`, `a, X / YZ`, `a → b, R`.
 
 Parts that are written for DFAs and will need a decision when the second type arrives: `ArchitectAgent`, `DeterministicValidator`, `GrammarBuilder`, the image pipeline and `Diagram.jsx`.
+
+---
+
+## 7. Teaching Module
+
+Lessons, exercises and explanations. No language model is involved and nothing about a student is stored.
+
+| Part | Where | What it does |
+|---|---|---|
+| Comparison | `core/teaching/compare.py` | `find_difference(first, second)`: `None` if two DFAs accept the same strings of every length, else a shortest string they disagree on (it may be `""`). Raises `ValueError` if they cannot be compared. |
+| Minimisation | `core/teaching/minimise.py` | Table filling, round by round, with a distinguishing string for each pair. The result is compared with the input before it is returned. |
+| Explanations | `core/teaching/explain.py`, `meanings.py` | Only a DFA the validator accepts is explained. A tracker for each condition is walked beside the DFA over every reachable pair, which gives what is true in each state. |
+| Course content | `content/` | `topics.json`, one file per university in `syllabi/`, `lessons/`, `exercises/`, and `claims.md`, the statements a teacher has to check. |
+| Marking | `core/teaching/content.py` | `correct`, `wrong` (with a counterexample), `not_minimal`, `not_a_machine` or `unchecked`. |
+
+Endpoints: `GET /teaching/syllabi`, `/syllabi/{id}`, `/topics`, `/lessons`, `/lessons/{id}?level=beginner|exam`, `/exercises?topic=`; `POST /teaching/mark`, `/explain`, `/minimise`. The `POST` endpoints follow the same API key rule as `/generate`. In production the web server reaches them as `/api/teaching/...`.
+
+To add a university, add one JSON file to `content/syllabi/`. A topic shows as available once a lesson names its id, and as "coming later" until then.

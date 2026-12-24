@@ -37,7 +37,7 @@ from main import DFAGeneratorSystem
 from web import security
 from web.errors import is_development
 from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS
-from web.routers import export, generate, health, oracle, reverse
+from web.routers import export, generate, health, oracle, reverse, teaching
 from web.security import limiter
 
 
@@ -128,6 +128,7 @@ app.include_router(health.router)
 app.include_router(generate.router)
 app.include_router(export.router)
 app.include_router(reverse.router)
+app.include_router(teaching.router)
 
 
 @app.get("/")
@@ -143,7 +144,13 @@ async def root():
             "/reverse-engineer": "Reverse engineer DFA from image diagram (POST)",
             "/export/json": "Export DFA as JSON file (POST)",
             "/export/dot": "Export DFA as Graphviz DOT file (POST)",
-            "/oracle/verify": "Oracle truth verification (POST)"
+            "/oracle/verify": "Oracle truth verification (POST)",
+            "/teaching/syllabi": "Topics by university (GET)",
+            "/teaching/lessons": "Lessons (GET)",
+            "/teaching/exercises": "Exercises, without answers (GET)",
+            "/teaching/mark": "Mark a submitted machine (POST)",
+            "/teaching/explain": "A checked DFA with its explanation (POST)",
+            "/teaching/minimise": "Minimisation steps (POST)"
         }
     }
 
