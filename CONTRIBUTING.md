@@ -86,7 +86,7 @@ When filing an issue, include:
 Prompt -> AnalystAgent -> LogicSpec -> ArchitectAgent -> DFA -> Validator -> Optimizer
 
 === Reverse Pipeline ===
-Diagram Image -> VisionAgent -> DeterministicValidator -> GrammarBuilder -> DescriberAgent
+Diagram Image -> VisionAgent -> DFA built by code -> user confirms -> GrammarBuilder
 ```
 
 See [docs/architecture.md](docs/architecture.md) for detailed architecture and component interactions.

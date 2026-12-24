@@ -11,7 +11,7 @@ The automated test suite in `backend/src/tests/` verifies the entire system:
 | Test File | Focus Area | Key Checks |
 | :--- | :--- | :--- |
 | `test_grammar.py` | Right-Linear Grammar Engine | State mapping, transition rules ($S \to aA$), accept state epsilon productions ($A \to \varepsilon$), grammar formatting |
-| `test_reverse_engineer.py` | Image-to-Language Pipeline | VisionAgent parsing, structural validation, DescriberAgent synthesis, Gemini/OpenRouter providers, `/reverse-engineer` endpoint |
+| `test_reverse_engineer.py` | Image-to-Language Pipeline | VisionAgent parsing, structural validation, Gemini/OpenRouter providers, `/reverse-engineer` endpoint |
 | `test_product_engine.py` | Product Construction | Union, intersection, inversion, minimization across complex composite specifications |
 | `test_optimizer.py` | DFA Optimizer | Hopcroft/BFS state pruning, unreachable and non-productive state removal |
 | `test_repair.py` | Repair Engine | Fault localization, LLM auto-repair retries, structural cleanup |
