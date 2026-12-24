@@ -29,8 +29,9 @@ export const getLesson = (id, level = "beginner") =>
 export const getExercises = (topic) =>
   call(topic ? `exercises?topic=${encodeURIComponent(topic)}` : "exercises");
 
-// machine: {states, start_state, accept_states, transitions}. In the answer,
-// counterexample "" means the empty string and null means there is none.
+// machine: {states, start_state, accept_states, transitions}. For an exercise of
+// kind "draw_nfa" each transition is a list of states and "" is an epsilon move.
+// In the answer, counterexample "" means the empty string and null means there is none.
 export const markAnswer = (exerciseId, machine) => call("mark", { exercise_id: exerciseId, machine });
 export const explainPrompt = (prompt, level = "beginner") => call("explain", { prompt, level });
 // machine here also has its alphabet.

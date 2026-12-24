@@ -188,7 +188,7 @@ Lessons, exercises and explanations. No language model is involved and nothing a
 | Minimisation | `core/teaching/minimise.py` | Table filling, round by round, with a distinguishing string for each pair. The result is compared with the input before it is returned. |
 | Explanations | `core/teaching/explain.py`, `meanings.py` | Only a DFA the validator accepts is explained. A tracker for each condition is walked beside the DFA over every reachable pair, which gives what is true in each state. |
 | Course content | `content/` | `topics.json`, one file per university in `syllabi/`, `lessons/`, `exercises/`, and `claims.md`, the statements a teacher has to check. |
-| Marking | `core/teaching/content.py` | `correct`, `wrong` (with a counterexample), `not_minimal`, `not_a_machine` or `unchecked`. |
+| Marking | `core/teaching/content.py` | `correct`, `wrong` (with a counterexample), `not_minimal`, `not_a_machine` or `unchecked`. An NFA answer (at most 8 states, format in `machine_formats.md`) is turned into a DFA by `core/machines` and then compared in the same way. |
 
 Endpoints: `GET /teaching/syllabi`, `/syllabi/{id}`, `/topics`, `/lessons`, `/lessons/{id}?level=beginner|exam`, `/exercises?topic=`; `POST /teaching/mark`, `/explain`, `/minimise`. The `POST` endpoints follow the same API key rule as `/generate`. In production the web server reaches them as `/api/teaching/...`.
 
