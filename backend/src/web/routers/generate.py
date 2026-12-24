@@ -60,7 +60,7 @@ async def generate_dfa(request: Request, query: QueryRequest):
     """
     request_id = str(uuid.uuid4())[:8]
     t_start = time.time()
-    logger.info(f"[API][{request_id}] Received request: '{query.prompt}'")
+    logger.info(f"[API][{request_id}] Received request: {query.prompt!r}")
     
     # Get system instance (raises 503 if not available)
     system = get_system(request)

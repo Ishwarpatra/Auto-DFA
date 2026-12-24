@@ -59,6 +59,8 @@ curl http://localhost:8000/health
 
 3. **Rate limiting** is enabled by default:
    - `/generate`: 10 requests/minute per IP
+   - All requests that send data: 600/minute per IP, counted before the body is read,
+     so refused requests count too. Wrong API keys: 30/minute per IP.
    - `/reverse-engineer`: 10 requests/minute per IP
    - `/reverse-engineer/confirm`: 30 requests/minute per IP
    - `/health`: 60 requests/minute per IP

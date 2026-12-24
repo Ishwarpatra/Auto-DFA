@@ -70,6 +70,11 @@ def get_system(request: Request) -> DFAGeneratorSystem:
 def design(system: DFAGeneratorSystem, prompt: str, request_id: str = "export"):
     """Turn a prompt into (spec, dfa, timings). Blocking: call through compute_pool."""
     timings = {}
+    try:
+        prompt.encode("utf-8")
+    except UnicodeEncodeError:
+        # Half of a surrogate pair: no answer or error message could be sent back with it.
+        raise rejected_prompt(ValueError("The text has a broken character in it."), "Type it again.") from None
 
     # 1. Analyze user prompt into a LogicSpec
     logger.info(f"[API][{request_id}] Step 1: Analyzing prompt...")

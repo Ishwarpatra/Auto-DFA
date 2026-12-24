@@ -97,7 +97,10 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     return JSONResponse({"detail": errors}, status_code=422)
 
 
-# Added before CORS so that CORS wraps it and a browser can read the refusal.
+# Added before CORS so that CORS wraps them and a browser can read a refusal.
+# The last added runs first: a body declared too large is refused, then the caller
+# is checked, and only after that is anything read.
+app.add_middleware(security.EarlyRefusalMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 
 
