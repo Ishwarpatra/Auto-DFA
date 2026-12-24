@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 import api
 from core.machines import ConversionError
+from tests.test_cfg_pda import AN_BN
 from tests.test_nfa import ENDS_01
 from web import security
 from web.routers import machines
@@ -107,3 +108,26 @@ def test_an_unreadable_expression_is_a_400(client):
     assert reply.status_code == 400
     assert "ends where" in reply.json()["detail"]["error"]
     assert post(client, "regex/to-nfa", {"regex": "a" * 101}).status_code == 422
+
+
+def test_running_a_grammar_and_its_pda(client):
+    run = post(client, "cfg/run", {"cfg": AN_BN, "word": "ab"}).json()
+    assert run["machine"] == "cfg" and run["outcome"] == "accepted"
+    assert run["tree"][0] == {"symbol": "S", "children": [1, 2, 3]}
+
+    converted = post(client, "cfg/to-pda", {"cfg": AN_BN}).json()
+    assert set(converted) == {"pda", "checked"}
+    assert converted["pda"]["accept_by"] == "final_state"
+    again = post(client, "pda/run", {"pda": converted["pda"], "word": "ab"}).json()
+    assert again["machine"] == "pda" and again["outcome"] == "accepted"
+    assert again["path"][0] == {"state": "q0", "position": 0, "stack": ["Z"]}
+
+    by_stack = post(client, "cfg/to-pda", {"cfg": AN_BN, "accept_by": "empty_stack"}).json()
+    assert by_stack["pda"]["accept_by"] == "empty_stack"
+
+
+def test_a_grammar_too_large_to_decide_is_a_400(client):
+    heavy = {"variables": ["S"], "terminals": ["a"], "start_variable": "S",
+             "rules": {"S": [["S"] * 10] * 99 + [["a"]]}}
+    reply = post(client, "cfg/run", {"cfg": heavy, "word": "a" * 200})
+    assert reply.status_code == 400 and "too large" in reply.json()["detail"]["error"]

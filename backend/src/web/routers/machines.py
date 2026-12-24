@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from core.machines import NFA, ConversionError, MachineError, regex_to_nfa, subset_construction
+from core.machines import CFG, NFA, PDA, ConversionError, MachineError, cfg_to_pda, regex_to_nfa, subset_construction
 from core.machines.limits import MAX_WORD_LENGTH
+from core.machines.pda import AcceptBy
 from core.machines.regex import MAX_REGEX_LENGTH
 from web import work
 from web.errors import rejected_prompt
@@ -37,6 +38,21 @@ class NFAInput(BaseModel):
 
 class RegexInput(BaseModel):
     regex: str = Field(max_length=MAX_REGEX_LENGTH)
+
+
+class CFGRun(BaseModel):
+    cfg: CFG
+    word: str = Field(max_length=MAX_WORD_LENGTH)
+
+
+class CFGInput(BaseModel):
+    cfg: CFG
+    accept_by: AcceptBy = "final_state"
+
+
+class PDARun(BaseModel):
+    pda: PDA
+    word: str = Field(max_length=MAX_WORD_LENGTH)
 
 
 async def _answer(worker, body: BaseModel) -> Response:
@@ -71,6 +87,19 @@ def _regex_to_nfa(body: RegexInput) -> bytes:
     return json_bytes({**result, "nfa": result["nfa"].model_dump()})
 
 
+def _cfg_run(body: CFGRun) -> bytes:
+    return json_bytes(body.cfg.run(body.word))
+
+
+def _cfg_to_pda(body: CFGInput) -> bytes:
+    result = cfg_to_pda(body.cfg, body.accept_by)
+    return json_bytes({**result, "pda": result["pda"].model_dump()})
+
+
+def _pda_run(body: PDARun) -> bytes:
+    return json_bytes(body.pda.run(body.word))
+
+
 @router.post("/nfa/run")
 @rate_limit
 async def nfa_run(request: Request, body: NFARun):
@@ -90,3 +119,24 @@ async def nfa_to_dfa(request: Request, body: NFAInput):
 async def regex_to_nfa_endpoint(request: Request, body: RegexInput):
     """Thompson's construction, with every step and how the expression was read."""
     return await _answer(_regex_to_nfa, body)
+
+
+@router.post("/cfg/run")
+@rate_limit
+async def cfg_run(request: Request, body: CFGRun):
+    """Whether a grammar generates a word, with a parse tree."""
+    return await _answer(_cfg_run, body)
+
+
+@router.post("/cfg/to-pda")
+@rate_limit
+async def cfg_to_pda_endpoint(request: Request, body: CFGInput):
+    """The top-down pushdown automaton of a grammar."""
+    return await _answer(_cfg_to_pda, body)
+
+
+@router.post("/pda/run")
+@rate_limit
+async def pda_run(request: Request, body: PDARun):
+    """Run a pushdown automaton on a word: accepted, rejected or undecided."""
+    return await _answer(_pda_run, body)

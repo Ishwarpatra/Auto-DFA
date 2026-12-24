@@ -146,7 +146,10 @@ async def root():
             "/oracle/verify": "Oracle truth verification (POST)",
             "/machines/nfa/run": "Run an NFA on a word (POST)",
             "/machines/nfa/to-dfa": "Subset construction, step by step (POST)",
-            "/machines/regex/to-nfa": "Regular expression to NFA, step by step (POST)"
+            "/machines/regex/to-nfa": "Regular expression to NFA, step by step (POST)",
+            "/machines/cfg/run": "Whether a grammar generates a word (POST)",
+            "/machines/cfg/to-pda": "Grammar to pushdown automaton (POST)",
+            "/machines/pda/run": "Run a pushdown automaton on a word (POST)"
         }
     }
 

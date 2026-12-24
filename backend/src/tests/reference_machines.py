@@ -67,3 +67,32 @@ def random_nfa(seed):
         "accept_states": [s for s in states if rng.random() < 0.3],
         "transitions": transitions,
     }
+
+
+def grammar_words(grammar, max_length):
+    """Every word up to max_length that each variable derives, by repeating the rules until nothing is new."""
+    found = {variable: set() for variable in grammar["variables"]}
+    changed = True
+    while changed:
+        changed = False
+        for variable, alternatives in grammar["rules"].items():
+            for body in alternatives:
+                built = {""}
+                for symbol in body:
+                    choices = found.get(symbol, {symbol})
+                    built = {left + right for left in built for right in choices
+                             if len(left + right) <= max_length}
+                if not built <= found[variable]:
+                    found[variable] |= built
+                    changed = True
+    return found
+
+
+def random_grammar(seed):
+    """A small grammar; empty, unit and left-recursive rules all occur."""
+    rng = random.Random(seed)
+    variables = ["S", "A", "B"][: rng.randint(1, 3)]
+    symbols = variables + ["a", "b", "a", "b"]
+    rules = {v: [[rng.choice(symbols) for _ in range(rng.randint(0, 3))] for _ in range(rng.randint(1, 3))]
+             for v in variables}
+    return {"variables": variables, "terminals": ["a", "b"], "start_variable": "S", "rules": rules}

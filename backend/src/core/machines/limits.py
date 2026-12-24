@@ -78,3 +78,14 @@ def check_same(before: Callable, after: Callable, alphabet: Sequence[str],
     if undecided:
         report["undecided"] = undecided
     return report
+
+# Grammars and pushdown automata
+MAX_VARIABLES = 30
+MAX_RULES = 100
+MAX_RULE_LENGTH = 10
+MAX_STACK_SYMBOLS = 70      # enough for the PDA of the largest grammar
+MAX_PDA_MOVES = 200
+MAX_STEPS = 10_000          # PDA configurations followed, or Turing machine steps
+MAX_STACK_HEIGHT = 250
+MAX_PARSE_WORK = 3_000_000  # about a second of grammar parsing
+MAX_TREE_NODES = 2000

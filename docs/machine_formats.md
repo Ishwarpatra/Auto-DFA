@@ -32,6 +32,11 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 | Length of a state name | 20 printable characters |
 | Word | 200 symbols |
 | DFA states from subset construction | 256 |
+| Grammar | 30 variables, 100 rules, 10 symbols in a rule body |
+| Grammar parsing | about a second of work, else 400 |
+| Parse tree | 2000 nodes, else it is left out |
+| PDA | 30 states, 70 stack symbols, 200 transitions, 10 symbols pushed at once |
+| PDA search | 10,000 configurations and a stack of 250, else `undecided` |
 
 ## NFA and epsilon-NFA
 
@@ -108,3 +113,72 @@ Symbols are letters and digits. Spaces are ignored. Anything else is a 400.
   `union` or `star`. `added` lists the new arrows as `[from, symbol, to]`; drawing them in order builds the NFA.
 - Expressions whose NFA needs more than 30 states (about 15 symbols, fewer with many `|` and `*`) are refused.
 - `nfa` can be sent to `nfa/run` and `nfa/to-dfa` as it is.
+
+## Context-free grammars
+
+```json
+{"machine": "cfg", "variables": ["S"], "terminals": ["a", "b"], "start_variable": "S",
+ "rules": {"S": [["a", "S", "b"], []]}}
+```
+
+A rule body is a list of variables and terminals; `[]` is epsilon. Terminals are single characters,
+variable names may be longer. A variable may have no rules.
+
+### `cfg/run`
+
+Request: `{"cfg": <CFG>, "word": "ab"}`. A symbol that is not a terminal is a 400.
+
+```json
+{"machine": "cfg", "word": "ab", "outcome": "accepted",
+ "tree": [{"symbol": "S", "children": [1, 2, 3]}, {"symbol": "a"},
+          {"symbol": "S", "children": []}, {"symbol": "b"}]}
+```
+
+- `outcome`: `"accepted"` or `"rejected"`. It is always decided.
+- `tree`: a list of nodes, the root at index 0; `children` are indexes into the list, left to right.
+  A node without `children` is a terminal. A variable with `[]` used an epsilon rule: draw an `ε` leaf under it.
+  It is one parse tree; an ambiguous grammar has others.
+- `tree` is `null` when rejected, and when it would have more than 2000 nodes (then `tree_note` says so).
+
+## Pushdown automata
+
+```json
+{"machine": "pda", "states": ["q0", "q1"], "alphabet": ["a"], "stack_alphabet": ["Z", "A"],
+ "start_state": "q0", "start_symbol": "Z", "accept_states": ["q1"], "accept_by": "final_state",
+ "transitions": {"q0": {"a": {"Z": [["q0", ["A", "Z"]]]}}}}
+```
+
+- `transitions` is `state -> symbol or "" -> stack top -> list of [next state, push]`.
+  The top symbol is popped and `push` takes its place, **the new top first**; `[]` only pops.
+- `accept_by`: `"final_state"` (the default) or `"empty_stack"`. Both need the whole word to be read.
+  With `"empty_stack"`, `accept_states` is ignored.
+- Label an arrow `a, Z / AZ` (`ε` for `""`, and `ε` for an empty push).
+
+### `pda/run`
+
+Request: `{"pda": <PDA>, "word": "a"}`.
+
+```json
+{"machine": "pda", "word": "a", "outcome": "rejected", "limit": 10000, "stack_limit": 250, "path": null}
+```
+
+- `outcome`: `"accepted"`, `"rejected"` or `"undecided"`. **Never show `undecided` as rejected.** It means a
+  limit stopped the search before every run had been followed.
+- `path`: when accepted, one run as a list of `{"state": "q0", "position": 0, "stack": ["A", "Z"]}`
+  (stack top first), starting before anything is read. Otherwise `null`.
+
+### `cfg/to-pda`
+
+Request: `{"cfg": <CFG>, "accept_by": "final_state"}` (`accept_by` is optional).
+
+```json
+{"pda": {"machine": "pda", "...": "..."}, "checked": {"max_length": 6, "words": 127}}
+```
+
+The textbook top-down PDA with states `q0`, `q1`, `q2`. `pda` can be sent to `pda/run` as it is.
+
+`checked.undecided`, when present, is how many of those words the PDA search could not finish, so they were
+**not** compared. This is normal for grammars such as `S -> S S | ε`, whose
+top-down PDA can grow its stack for ever without reading: it can accept words but not always reject them.
+The same happens in `pda/run`, for left-recursive grammars too.
+To ask whether a grammar generates a word, use `cfg/run`.
