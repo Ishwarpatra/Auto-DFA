@@ -65,7 +65,7 @@ def minimise_steps(dfa: DFA) -> Dict[str, Any]:
     order = {state: index for index, state in enumerate(kept)}
     accepting = set(dfa.accept_states) & set(kept)
     word_of: Dict[_Pair, str] = {}
-    latest = [
+    latest: List[Dict[str, Any]] = [
         {"pair": [p, q], "word": "", "because": None}
         for p, q in combinations(kept, 2) if (p in accepting) != (q in accepting)
     ]

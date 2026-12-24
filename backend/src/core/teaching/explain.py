@@ -66,7 +66,7 @@ def explain(spec: LogicSpec, dfa: DFA, level: str = "beginner") -> Dict[str, Any
     shortest = sorted(((word, state) for state in words_to for word in words_to[state]),
                       key=lambda pair: (len(pair[0]), pair[0]))
 
-    result = {
+    result: Dict[str, Any] = {
         "level": level,
         "language": language,
         "reading": f"The app read the request as: {language} Check that this is what you meant.",
