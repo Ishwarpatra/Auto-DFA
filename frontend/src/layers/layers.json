@@ -1,0 +1,220 @@
+{
+ "review": { "date": null, "fingerprint": null },
+ "layers": [
+  {
+   "id": "classes",
+   "title": "Classes",
+   "claims": [
+    "The Chomsky hierarchy has four classes of languages: regular (Type 3), context-free (Type 2), context-sensitive (Type 1) and recursively enumerable (Type 0).",
+    "The nesting is strict containment: every language in a smaller class is also in the larger one, and the larger one has at least one language that the smaller one lacks.",
+    "This is about classes of languages, not the shape of rules: a context-free grammar with A -> ε need not be a context-sensitive grammar as written."
+   ]
+  },
+  {
+   "id": "grammars",
+   "title": "Grammars & machines",
+   "claims": ["Each class has a kind of grammar that generates its languages and a kind of machine that accepts them."]
+  },
+  {
+   "id": "conversions",
+   "title": "Conversions",
+   "claims": ["A conversion turns one description of a language into another description of the same language."]
+  },
+  {
+   "id": "compiler",
+   "title": "Compiler",
+   "claims": [
+    "A common textbook description of a compiler has six stages, in this order.",
+    "Only the first two are built directly on a class of this hierarchy: lexical analysis on regular languages and syntax analysis on context-free languages."
+   ]
+  }
+ ],
+ "items": [
+  {
+   "id": "regular", "layer": "classes", "title": "Regular languages (Type 3)",
+   "claims": [
+    "A language is regular if some finite automaton accepts exactly its words.",
+    "Every regular language is context-free, but not the other way round.",
+    "The words over {0,1} that contain \"01\" form a regular language."
+   ],
+   "topic": null, "example": "contains-01"
+  },
+  {
+   "id": "context-free", "layer": "classes", "title": "Context-free languages (Type 2)",
+   "claims": [
+    "A language is context-free if some context-free grammar generates it.",
+    "Every context-free language is context-sensitive, but not the other way round.",
+    "{a^n b^n : n >= 0} is context-free but not regular."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "context-sensitive", "layer": "classes", "title": "Context-sensitive languages (Type 1)",
+   "claims": [
+    "A language is context-sensitive if some context-sensitive grammar generates it.",
+    "{a^n b^n c^n : n >= 0} is context-sensitive but not context-free."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "recursively-enumerable", "layer": "classes", "title": "Recursively enumerable languages (Type 0)",
+   "claims": [
+    "A language is recursively enumerable if some Turing machine accepts exactly its words. On other words the machine may reject or run for ever.",
+    "The halting problem (the pairs of a machine and an input on which the machine halts) is recursively enumerable but not context-sensitive.",
+    "Decidable (recursive) languages lie strictly between context-sensitive and recursively enumerable.",
+    "The outer box is not all languages: some languages are not recursively enumerable, for example the complement of the halting problem."
+   ],
+   "topic": null, "example": null
+  },
+
+  {
+   "id": "type3-machine", "layer": "grammars", "title": "Type 3: regular grammar and finite automaton",
+   "claims": [
+    "A regular grammar can use rules of the forms A -> aB, A -> a and A -> ε (right-linear).",
+    "Using only left-linear rules (A -> Ba, A -> a, A -> ε) also works. Mixing left-linear and right-linear rules can give a language that is not regular.",
+    "DFAs, NFAs, NFAs with ε-moves and regular expressions describe exactly the regular languages."
+   ],
+   "topic": null, "example": "contains-01"
+  },
+  {
+   "id": "type2-machine", "layer": "grammars", "title": "Type 2: context-free grammar and pushdown automaton",
+   "claims": [
+    "A context-free rule has one non-terminal on the left and any string, possibly empty, on the right.",
+    "The matching machine is the nondeterministic pushdown automaton: a finite automaton with a stack.",
+    "Deterministic pushdown automata accept strictly fewer languages than nondeterministic ones."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "type1-machine", "layer": "grammars", "title": "Type 1: context-sensitive grammar and linear bounded automaton",
+   "claims": [
+    "A context-sensitive rule has the form αAβ -> αγβ, where A is a non-terminal and γ is not empty.",
+    "S -> ε is also allowed for the start symbol S, if S appears on no right side.",
+    "The matching machine is the nondeterministic linear bounded automaton: a Turing machine that may use only the part of the tape that holds its input.",
+    "Context-sensitive grammars and these machines describe the same languages."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "type0-machine", "layer": "grammars", "title": "Type 0: unrestricted grammar and Turing machine",
+   "claims": [
+    "An unrestricted grammar has rules α -> β with at least one non-terminal in α.",
+    "The matching machine is the Turing machine, which may run for ever on a word it does not accept.",
+    "Nondeterministic and deterministic Turing machines accept the same languages.",
+    "Unrestricted grammars and Turing machines describe the same languages."
+   ],
+   "topic": null, "example": null
+  },
+
+  {
+   "id": "regex-to-enfa", "layer": "conversions", "title": "Regular expression to NFA with ε-moves",
+   "claims": ["Thompson's construction turns a regular expression into an NFA with ε-moves."],
+   "topic": null, "example": null
+  },
+  {
+   "id": "enfa-to-nfa", "layer": "conversions", "title": "NFA with ε-moves to NFA without them",
+   "claims": ["The ε-closure of a state is the state itself and every state reachable from it by ε-moves alone. Using it gives an NFA without ε-moves for the same language."],
+   "topic": null, "example": null
+  },
+  {
+   "id": "nfa-to-dfa", "layer": "conversions", "title": "NFA to DFA",
+   "claims": [
+    "The subset construction turns an NFA into a DFA whose states are sets of NFA states.",
+    "An NFA with n states can need as many as 2^n DFA states."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "dfa-minimise", "layer": "conversions", "title": "DFA to minimal DFA",
+   "claims": ["For each regular language, the smallest complete DFA is unique apart from the names of its states."],
+   "topic": null, "example": null
+  },
+  {
+   "id": "fa-to-regex", "layer": "conversions", "title": "Finite automaton to regular expression",
+   "claims": [
+    "State elimination, or Arden's theorem, turns a finite automaton into a regular expression.",
+    "Arden's theorem: if P does not contain the empty word, the equation R = Q + RP has exactly one solution, R = QP*."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "dfa-grammar", "layer": "conversions", "title": "DFA to right-linear grammar",
+   "claims": [
+    "Make one non-terminal for each state; the one for the start state is the start symbol.",
+    "An arrow from q to p on a gives the rule Q -> aP, and an accepting state q also gives Q -> ε.",
+    "A right-linear grammar can also be turned back into an NFA."
+   ],
+   "topic": null, "example": "contains-01"
+  },
+  {
+   "id": "cfg-pda", "layer": "conversions", "title": "Context-free grammar and pushdown automaton",
+   "claims": [
+    "Every context-free grammar can be turned into a nondeterministic pushdown automaton, and every such automaton into a context-free grammar.",
+    "For nondeterministic pushdown automata, accepting by final state and by empty stack are equally powerful.",
+    "Not every context-free grammar can be turned into a DFA, and no program can decide, for every context-free grammar, whether its language is regular."
+   ],
+   "topic": null, "example": null
+  },
+
+  {
+   "id": "lexical", "layer": "compiler", "title": "1. Lexical analysis",
+   "claims": [
+    "Lexical analysis splits the source text into tokens, such as names and numbers.",
+    "Tokens are usually described by regular expressions and found with finite automata."
+   ],
+   "topic": null, "example": "toy-name"
+  },
+  {
+   "id": "syntax", "layer": "compiler", "title": "2. Syntax analysis",
+   "claims": [
+    "Syntax analysis checks how the tokens fit together, using a context-free grammar and a stack, and usually builds a tree.",
+    "LL and LR parsers each handle only some context-free grammars."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "semantic", "layer": "compiler", "title": "3. Semantic analysis",
+   "claims": [
+    "Semantic analysis checks rules such as \"declared before use\" and matching types. It does not correspond to one class of this hierarchy.",
+    "A context-free grammar cannot express that every name is declared before it is used, when names may be of any length.",
+    "Compilers usually check such rules with symbol tables and passes over the tree, not with a context-sensitive grammar or a linear bounded automaton."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "intermediate-code", "layer": "compiler", "title": "4. Intermediate code generation",
+   "claims": [
+    "This stage writes the program in a form between the source language and the target code.",
+    "It does not belong to any one language class."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "optimisation", "layer": "compiler", "title": "5. Optimisation",
+   "claims": [
+    "Optimisation changes the code to make it faster or smaller without changing what the program does.",
+    "It does not belong to any one language class."
+   ],
+   "topic": null, "example": null
+  },
+  {
+   "id": "code-generation", "layer": "compiler", "title": "6. Code generation",
+   "claims": [
+    "Code generation produces the code for the target machine, such as assembly or machine code.",
+    "It does not belong to any one language class."
+   ],
+   "topic": null, "example": null
+  }
+ ],
+ "exampleNotes": {
+  "contains-01": [
+   "The machine accepts the words over {0,1} that contain \"01\", and the grammar generates the same words.",
+   "In the grammar, S stands for state q0, A for q1 and B for q2."
+  ],
+  "toy-name": [
+   "A toy rule for a name: it starts with a letter (here only a) and goes on with letters or digits (here only a and 1).",
+   "So a and a1a are names, while 1a and the empty word are not. As a regular expression: a(a|1)*.",
+   "In the grammar, S stands for state q0, A for q1 and B for q_dead. No word can be finished from B."
+  ]
+ }
+}
