@@ -137,3 +137,53 @@ def random_tm(seed):
                 transitions.setdefault(state, {})[symbol] = move
     return {"states": states + ["f"], "alphabet": ["a", "b"], "tape_alphabet": ["a", "b", "_"], "blank": "_",
             "start_state": "p", "accept_states": ["f"], "transitions": transitions}
+
+
+def pda_accepts(pda, word, limit, max_stack):
+    """True, False or None (a limit was hit), trying every move with no shortcuts."""
+    start = (pda["start_state"], 0, (pda["start_symbol"],))
+    seen, waiting, cut = {start}, [start], False
+    for state, position, stack in waiting:  # grows while it is walked
+        if position == len(word):
+            if (not stack) if pda["accept_by"] == "empty_stack" else state in pda["accept_states"]:
+                return True
+        if not stack:
+            continue
+        for read in [""] + ([word[position]] if position < len(word) else []):
+            for target, push in pda["transitions"].get(state, {}).get(read, {}).get(stack[0], []):
+                following = (target, position + len(read), tuple(push) + stack[1:])
+                if following in seen:
+                    continue
+                if len(following[2]) > max_stack or len(seen) >= limit:
+                    cut = True
+                    continue
+                seen.add(following)
+                waiting.append(following)
+    return None if cut else False
+
+
+def random_pda(seed):
+    """Both acceptance modes; some have the grammar converter's shape, some do not."""
+    rng = random.Random(seed)
+    accept_by = rng.choice(["empty_stack", "final_state"])
+    shaped = rng.random() < 0.5
+    states = ["p", "f"]
+    transitions = {}
+    for state in states:
+        for read in ["", "a", "b"]:
+            for top in "ZXY":
+                for _ in range(2):
+                    if rng.random() > 0.25:
+                        continue
+                    target = rng.choice(states)
+                    if shaped and top == "Z":
+                        push = [rng.choice("XY") for _ in range(rng.randint(0, 2))] + ["Z"]
+                        target, push = (target, push) if target == "p" else ("f", ["Z"])
+                    elif shaped:
+                        push = [rng.choice("XY") for _ in range(rng.randint(0, 2))]
+                        target = "p"
+                    else:
+                        push = [rng.choice("ZXY") for _ in range(rng.randint(0, 2))]
+                    transitions.setdefault(state, {}).setdefault(read, {}).setdefault(top, []).append([target, push])
+    return {"states": states, "alphabet": ["a", "b"], "stack_alphabet": ["Z", "X", "Y"], "start_state": "p",
+            "start_symbol": "Z", "accept_states": ["f"], "accept_by": accept_by, "transitions": transitions}

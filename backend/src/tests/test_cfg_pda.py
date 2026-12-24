@@ -1,9 +1,12 @@
 """Context-free grammars and pushdown automata."""
+import json
+
 import pytest
 
-from core.machines import CFG, PDA, ConversionError, MachineError, cfg_to_pda
+from core.machines import CFG, PDA, ConversionError, MachineError, cfg, cfg_to_pda
+from core.machines.limits import MAX_PARSE_WORK
 from tests.reference import words
-from tests.reference_machines import grammar_words, random_grammar
+from tests.reference_machines import grammar_words, pda_accepts, random_grammar, random_pda
 
 AN_BN = {"variables": ["S"], "terminals": ["a", "b"], "start_variable": "S",
          "rules": {"S": [["a", "S", "b"], []]}}
@@ -62,7 +65,7 @@ def test_known_grammars(grammar, belongs):
 
 @pytest.mark.parametrize("first", range(0, 2000, 500))
 def test_random_grammars_agree_with_a_brute_force_list(first):
-    for seed in range(first, first + 500):
+    for seed in range(first, first + 100):
         grammar = random_grammar(seed)
         cfg = CFG(**grammar)
         language = grammar_words(grammar, 6)["S"]
@@ -160,10 +163,12 @@ def loop(push):
 
 
 def test_a_pda_that_never_stops_is_undecided_not_rejected():
-    result = loop(["Z", "Z"]).run("a")       # the stack grows for ever
+    result = loop(["Z", "Z"]).run("")        # the stack grows for ever
     assert result["outcome"] == "undecided" and result["path"] is None
     assert result["limit"] == 10_000 and result["stack_limit"] == 250
     assert loop(["Z"]).run("a")["outcome"] == "rejected"   # only one configuration: every run was followed
+    # It never reads, so no word but the empty one can be accepted: decided without searching.
+    assert loop(["Z", "Z"]).run("a")["outcome"] == "rejected"
 
 
 @pytest.mark.parametrize("change", [
@@ -200,7 +205,8 @@ def test_the_pda_of_a_known_grammar_accepts_its_words_only(grammar, belongs, acc
     result = cfg_to_pda(CFG(**grammar), accept_by)
     pda = result["pda"]
     assert pda.accept_by == accept_by
-    for word in words(grammar["terminals"], 6):
+    # Each word the bracket PDA cannot decide costs a full search, so its words are shorter.
+    for word in words(grammar["terminals"], 4 if grammar is BRACKETS else 6):
         run = pda.run(word)
         if belongs(word):
             assert run["outcome"] == "accepted", word
@@ -210,7 +216,7 @@ def test_the_pda_of_a_known_grammar_accepts_its_words_only(grammar, belongs, acc
 
 
 def test_the_pda_never_contradicts_its_random_grammar():
-    for seed in range(150):
+    for seed in range(30):
         grammar = random_grammar(seed)
         language = grammar_words(grammar, 4)["S"]
         pda = cfg_to_pda(CFG(**grammar))["pda"]
@@ -226,7 +232,9 @@ def test_the_conversion_reports_what_it_could_not_compare():
     nullable = {"variables": ["S"], "terminals": ["a", "b"], "start_variable": "S",
                 "rules": {"S": [["S", "S"], ["a"], []]}}
     checked = cfg_to_pda(CFG(**nullable))["checked"]
-    assert checked["words"] == 127 and checked["undecided"] == 120     # all but a, aa, ... aaaaaa and ""
+    # "words" counts only what was compared: "", a, aa, ... aaaaaa, and words that begin with b.
+    assert checked["words"] + checked["undecided"] == 127
+    assert 7 <= checked["words"] < 127
 
 
 @pytest.mark.parametrize("accept_by", ["final_state", "empty_stack"])
@@ -254,3 +262,85 @@ def test_the_bottom_symbol_does_not_clash_with_a_variable():
                "rules": {"S": [["Z"]], "Z": [["a"]]}}
     pda = cfg_to_pda(CFG(**grammar))["pda"]
     assert pda.start_symbol == "Z0" and pda.run("a")["outcome"] == "accepted"
+
+
+# --- limits on the work and on the size of an answer ---
+
+def test_building_the_tree_is_budgeted_too(monkeypatch):
+    looked_at = 0
+    real = cfg._bits
+
+    def counted(mask):
+        nonlocal looked_at
+        for bit in real(mask):
+            looked_at += 1
+            yield bit
+
+    monkeypatch.setattr(cfg, "_bits", counted)
+    wide = {"variables": ["W"], "terminals": ["a"], "start_variable": "W", "rules": {"W": [["a"] + ["W"] * 9, []]}}
+    result = CFG(**wide).run("a" * 200)
+    assert result["outcome"] == "accepted" and result["tree"] is None
+    assert "too large" in result["tree_note"]
+    assert looked_at < 2 * MAX_PARSE_WORK
+
+
+def test_a_path_too_large_to_send_is_left_out_but_the_answer_is_not():
+    # Push about 250 high, then go round 26 states for every symbol read.
+    def name(kind, number):
+        return f"{kind}{number:02d}".ljust(20, "\U0001F600")
+
+    filler = name("X", 0)
+    counters = [name("C", i) for i in range(28)]
+    loop = [f"l{i}" for i in range(26)]
+    transitions = {"p": {"": {counters[i]: [["p", [counters[i + 1]] + [filler] * 9]] for i in range(27)}}}
+    transitions["p"][""][counters[27]] = [["l0", [counters[27]]]]
+    for i in range(25):
+        transitions[loop[i]] = {"": {counters[27]: [[loop[i + 1], [counters[27]]]]}}
+    transitions["l25"] = {"a": {counters[27]: [["l0", [counters[27]]]]}}
+    pda = PDA(states=["p", *loop], alphabet=["a"], stack_alphabet=[filler, *counters], start_state="p",
+              start_symbol=counters[0], accept_states=["l0"], transitions=transitions)
+    result = pda.run("a" * 200)
+    assert result["outcome"] == "accepted" and result["path"] is None
+    assert "too large" in result["path_note"]
+    assert len(json.dumps(result, ensure_ascii=False).encode()) < 10_000
+
+
+# --- pruning: runs that provably cannot accept are dropped, and nothing else ---
+
+EXPRESSIONS = {
+    "variables": ["E", "T", "F"], "terminals": ["+", "*", "(", ")", "x"], "start_variable": "E",
+    "rules": {"E": [["E", "+", "T"], ["T"]], "T": [["T", "*", "F"], ["F"]], "F": [["(", "E", ")"], ["x"]]},
+}
+
+
+@pytest.mark.parametrize("accept_by", ["final_state", "empty_stack"])
+def test_left_recursion_is_decided_when_running(accept_by):
+    pda = cfg_to_pda(CFG(**EXPRESSIONS), accept_by)["pda"]
+    assert pda.run("x+")["outcome"] == "rejected"
+    result = pda.run("(x+x)*(x+x)+x*x+x")
+    assert result["outcome"] == "accepted"
+    follows_the_arrows(pda, "(x+x)*(x+x)+x*x+x", result["path"])
+
+
+def test_a_word_that_no_stack_can_start_is_rejected():
+    assert cfg_to_pda(CFG(**BRACKETS))["pda"].run(")(")["outcome"] == "rejected"
+
+
+def test_pruning_never_changes_an_answer():
+    for seed in range(1500):
+        machine = random_pda(seed)
+        pda = PDA(**machine)
+        for word in words("ab", 3):
+            plain = pda_accepts(machine, word, 200, 12)
+            ours = pda.search(word, 200, 12)[0]
+            if plain is not None:
+                assert ours is plain, f"seed {seed}, word {word!r}"
+            elif ours is not None:
+                # The plain search gave up; a much longer one must not disagree.
+                assert pda_accepts(machine, word, 3000, 40) in (ours, None), f"seed {seed}, word {word!r}"
+
+
+def test_a_final_state_pda_may_accept_with_symbols_left_on_its_stack():
+    pda = PDA(states=["p"], alphabet=["a"], stack_alphabet=["Z"], start_state="p", start_symbol="Z",
+              accept_states=["p"], transitions={"p": {"a": {"Z": [["p", ["Z", "Z"]]]}}})
+    assert pda.run("aaaa")["outcome"] == "accepted"

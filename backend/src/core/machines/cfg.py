@@ -4,24 +4,18 @@ Context-free grammars: whether a word is generated, with a parse tree.
 Membership is decided by a table of spans (the idea behind CYK) filled from the
 rules as written, so empty, unit and left-recursive rules need no rewriting.
 """
-from typing import Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from .limits import (
-    MAX_PARSE_WORK, MAX_RULE_LENGTH, MAX_RULES, MAX_TREE_NODES, MAX_VARIABLES,
+    MAX_PARSE_WORK, MAX_RULE_LENGTH, MAX_RULES, MAX_TREE_NODES, MAX_TREE_WORK, MAX_VARIABLES,
     MachineError, check_names, check_symbols, check_word,
 )
+from .limits import bits as _bits
 
 # (variable, start, end) -> (the order it was found in, the rule body that gave it)
 Found = Dict[Tuple[str, int, int], Tuple[int, List[str]]]
-
-
-def _bits(mask: int) -> Iterator[int]:
-    while mask:
-        lowest = mask & -mask
-        yield lowest.bit_length() - 1
-        mask ^= lowest
 
 
 class CFG(BaseModel):
@@ -100,40 +94,54 @@ class CFG(BaseModel):
 
     def _tree(self, ends, found: Found, size: int) -> Optional[List[dict]]:
         """
-        One parse tree as a list of nodes, the root first; None if it is too large.
+        One parse tree as a list of nodes, the root first; None if it is too large
+        to work out or to draw.
 
         Each node uses only spans found before its own, so the tree is finite
         even when the grammar has cycles.
         """
+        terminals = set(self.terminals)
         nodes: List[dict] = [{"symbol": self.start_variable, "children": []}]
         waiting = [(0, self.start_variable, 0, size)]
+        # (variable, start, end) -> its children's spans, last first. The same span is split once.
+        splits: Dict[Tuple[str, int, int], List[Tuple[str, int, int]]] = {}
+        work = 0
         while waiting:
             index, variable, start, end = waiting.pop()
-            order, body = found[variable, start, end]
-            # came_from[k][q] = p: the k-th symbol of the body can derive word[p:q]
-            came_from: List[Dict[int, int]] = []
-            reached = [start]
-            for symbol in body:
-                step: Dict[int, int] = {}
-                for middle in reached:
-                    for following in _bits(ends[symbol][middle]):
-                        earlier = symbol in self.terminals or found[symbol, middle, following][0] < order
-                        if following <= end and earlier:
-                            step.setdefault(following, middle)
-                came_from.append(step)
-                reached = list(step)
+            spans = splits.get((variable, start, end))
+            if spans is None:
+                order, body = found[variable, start, end]
+                # came_from[k][q] = p: the k-th symbol of the body can derive word[p:q]
+                came_from: List[Dict[int, int]] = []
+                reached = [start]
+                for number, symbol in enumerate(body, 1):
+                    # The last symbol has to finish at `end`, so only that bit matters.
+                    wanted = 1 << end if number == len(body) else (2 << end) - 1
+                    step: Dict[int, int] = {}
+                    for middle in reached:
+                        work += 1
+                        for following in _bits(ends[symbol][middle] & wanted):
+                            work += 1
+                            if symbol in terminals or found[symbol, middle, following][0] < order:
+                                step.setdefault(following, middle)
+                        if work > MAX_TREE_WORK:
+                            return None
+                    came_from.append(step)
+                    reached = list(step)
 
-            spans = []
-            position = end
-            for symbol, step in zip(reversed(body), reversed(came_from)):
-                spans.append((symbol, step[position], position))
-                position = step[position]
+                spans = []
+                position = end
+                for symbol, step in zip(reversed(body), reversed(came_from)):
+                    spans.append((symbol, step[position], position))
+                    position = step[position]
+                splits[variable, start, end] = spans
+
             for symbol, left, right in reversed(spans):
                 if len(nodes) >= MAX_TREE_NODES:
                     return None
                 child = len(nodes)
                 nodes[index]["children"].append(child)
-                if symbol in self.terminals:
+                if symbol in terminals:
                     nodes.append({"symbol": symbol})
                 else:
                     nodes.append({"symbol": symbol, "children": []})
@@ -155,5 +163,5 @@ class CFG(BaseModel):
             "tree": self._tree(ends, found, len(word)) if accepted else None,
         }
         if accepted and result["tree"] is None:
-            result["tree_note"] = f"The parse tree is too large to draw (over {MAX_TREE_NODES} nodes)."
+            result["tree_note"] = "The parse tree is too large to draw. The answer itself is complete."
         return result

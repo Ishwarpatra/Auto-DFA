@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 import api
 from core.machines import ConversionError
-from tests.test_cfg_pda import AN_BN
+from tests.test_cfg_pda import AN_BN, HAND_AN_BN
 from tests.test_nfa import ENDS_01
 from tests.test_turing import PLUS_ONE
 from web import security
@@ -145,3 +145,17 @@ def test_an_endless_turing_machine_is_reported_as_undecided(client):
     endless = {**PLUS_ONE, "transitions": {"right": {"_": ["right", "_", "R"]}}}
     body = post(client, "tm/run", {"tm": endless, "word": ""}).json()
     assert body["outcome"] == "undecided" and len(body["path"]) == 10_000
+
+
+@pytest.mark.parametrize("path, body", [
+    ("nfa/run", {"nfa": ENDS_01, "word": ""}),
+    ("nfa/to-dfa", {"nfa": ENDS_01}),
+    ("regex/to-nfa", {"regex": "a"}),
+    ("cfg/run", {"cfg": AN_BN, "word": ""}),
+    ("cfg/to-pda", {"cfg": AN_BN}),
+    ("pda/run", {"pda": HAND_AN_BN, "word": ""}),
+    ("tm/run", {"tm": PLUS_ONE, "word": ""}),
+])
+def test_a_misspelt_field_is_refused_not_ignored(client, path, body):
+    assert post(client, path, body).status_code == 200
+    assert post(client, path, {**body, "acceptby": "empty_stack"}).status_code == 422

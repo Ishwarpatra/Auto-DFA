@@ -130,3 +130,17 @@ def test_random_machines_agree_with_a_second_simulator(first):
 def test_a_machine_that_does_not_hold_together_is_refused(change):
     with pytest.raises(ValueError):
         TuringMachine(**{**ABC, **change})
+
+
+def test_a_loop_is_found_when_two_cells_hash_alike():
+    # In Python hash(-1) == hash(-2), so tapes that differ only there once looked the same.
+    machine = TuringMachine(
+        states=["l0", "l1", "p0", "p1", "p4"], alphabet=[], tape_alphabet=["X", "_"], blank="_",
+        start_state="l0", accept_states=[], transitions={
+            "l0": {"_": ["l1", "_", "L"]},
+            "l1": {"_": ["p0", "_", "L"]},
+            "p0": {"X": ["p1", "X", "R"], "_": ["p1", "_", "R"]},
+            "p1": {"X": ["p0", "X", "L"], "_": ["p4", "X", "L"]},
+            "p4": {"X": ["p4", "_", "R"], "_": ["p1", "X", "R"]},
+        })
+    assert machine.run("")["outcome"] == "loops"

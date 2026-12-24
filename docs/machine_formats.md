@@ -12,7 +12,11 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 - **No answer has a `valid` field.** The user supplies the machine; nothing compares it with an English sentence.
 - A conversion also compares its output with its input on short words and reports how many in `checked`.
   If they differ it returns an error and no result.
-- Input over a limit is refused, never cut short.
+- Input over a limit is refused, never cut short. An answer too long to send keeps its result and
+  replaces the long part by `null` with a note; it is never sent in part.
+- Unknown fields are refused, in the request and in the machine, so that a misspelt option is not ignored.
+- `checked` is `{"max_length": 6, "words": 127}`: `words` counts the words compared. `undecided`, when
+  present, counts further words that could not be compared.
 
 | Status | Meaning |
 |---|---|
@@ -27,14 +31,17 @@ The JSON that the `/machines` endpoints take and return, for the interface to dr
 
 | What | Limit |
 |---|---|
-| States in a machine you send | 30 |
+| States in an NFA (sent, or built from an expression) | 120 |
+| States in a PDA or Turing machine | 30 |
 | Symbols in an alphabet | 36 |
 | Length of a state name | 20 printable characters |
 | Word | 200 symbols |
 | DFA states from subset construction | 256 |
 | Grammar | 30 variables, 100 rules, 10 symbols in a rule body |
 | Grammar parsing | about a second of work, else 400 |
-| Parse tree | 2000 nodes, else it is left out |
+| Parse tree | 2000 nodes and under a second more of work, else it is left out with `tree_note` |
+| Steps of a subset construction | 50,000 state names listed, else `steps` is left out with `steps_note` |
+| PDA run shown | 50,000 stack symbols over all of `path`, else it is left out with `path_note` |
 | PDA | 30 states, 70 stack symbols, 200 transitions, 10 symbols pushed at once |
 | PDA search | 10,000 configurations and a stack of 250, else `undecided` |
 | Turing machine | 30 states, 50 tape symbols, 10,000 steps, else `undecided` |
@@ -63,6 +70,7 @@ Request: `{"nfa": <NFA>, "word": "ab"}`. A symbol outside the alphabet is a 400,
 - `path`: one shortest accepting run, or `null` when rejected. `position` counts the symbols read;
   two steps with the same position are joined by an epsilon arrow.
 - `active`: the set of states before reading and after each symbol (`word.length + 1` sets).
+- A target listed twice in `transitions` is read once.
 
 ### `nfa/to-dfa`
 
@@ -81,6 +89,7 @@ Request: `{"nfa": <NFA>}`.
 - `subsets`: the NFA states behind each DFA state. The start state's set is the epsilon closure of the NFA's start state.
 - `steps`, in order: from DFA state `from` on `symbol`, `move` is the set of states one arrow away,
   `closure` adds the epsilon moves, and `to` is the DFA state for that set (`new` if seen for the first time).
+- For a large NFA `steps` is `null` and `steps_note` says so. `dfa` and `subsets` are still complete.
 
 ## Regular expressions
 
@@ -112,7 +121,8 @@ Symbols are letters and digits. Spaces are ignored. Anything else is a 400.
 - `read_as`: how the expression was understood, with `|` for "or". Show it to the student.
 - `steps`: one per part, inner parts first. `rule` is `symbol`, `epsilon`, `empty set`, `concatenation`,
   `union` or `star`. `added` lists the new arrows as `[from, symbol, to]`; drawing them in order builds the NFA.
-- Expressions whose NFA needs more than 30 states (about 15 symbols, fewer with many `|` and `*`) are refused.
+- Expressions whose NFA needs more than 120 states (about 60 symbols, fewer with many `|` and `*`), or that use
+  more than 36 different symbols, are refused.
 - `nfa` can be sent to `nfa/run` and `nfa/to-dfa` as it is.
 
 ## Context-free grammars
@@ -139,7 +149,8 @@ Request: `{"cfg": <CFG>, "word": "ab"}`. A symbol that is not a terminal is a 40
 - `tree`: a list of nodes, the root at index 0; `children` are indexes into the list, left to right.
   A node without `children` is a terminal. A variable with `[]` used an epsilon rule: draw an `ε` leaf under it.
   It is one parse tree; an ambiguous grammar has others.
-- `tree` is `null` when rejected, and when it would have more than 2000 nodes (then `tree_note` says so).
+- `tree` is `null` when rejected, and when it is too large to work out or draw (then `tree_note` says so;
+  `outcome` is still right).
 
 ## Pushdown automata
 
@@ -166,7 +177,10 @@ Request: `{"pda": <PDA>, "word": "a"}`.
 - `outcome`: `"accepted"`, `"rejected"` or `"undecided"`. **Never show `undecided` as rejected.** It means a
   limit stopped the search before every run had been followed.
 - `path`: when accepted, one run as a list of `{"state": "q0", "position": 0, "stack": ["A", "Z"]}`
-  (stack top first), starting before anything is read. Otherwise `null`.
+  (stack top first), starting before anything is read. Otherwise `null`; an accepted run that is too long to
+  show is also `null`, with `path_note`.
+- The search skips runs that cannot accept (the next symbol cannot be read, or more is on a stack that has
+  to be emptied than there is input left). This changes no answer; it turns some `undecided` into `rejected`.
 
 ### `cfg/to-pda`
 
@@ -178,11 +192,10 @@ Request: `{"cfg": <CFG>, "accept_by": "final_state"}` (`accept_by` is optional).
 
 The textbook top-down PDA with states `q0`, `q1`, `q2`. `pda` can be sent to `pda/run` as it is.
 
-`checked.undecided`, when present, is how many of those words the PDA search could not finish, so they were
-**not** compared. This is normal for grammars such as `S -> S S | ε`, whose
-top-down PDA can grow its stack for ever without reading: it can accept words but not always reject them.
-The same happens in `pda/run`, for left-recursive grammars too.
-To ask whether a grammar generates a word, use `cfg/run`.
+`checked.undecided`, when present, is how many words the PDA search could not finish, so they were
+**not** compared and are not counted in `checked.words`. This happens for grammars such as `S -> S S | ε`,
+whose top-down PDA can grow its stack for ever without reading: `pda/run` may then answer `undecided` for a
+word the grammar does not generate. To ask whether a grammar generates a word, use `cfg/run`.
 
 ## Turing machines
 

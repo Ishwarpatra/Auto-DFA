@@ -1,12 +1,12 @@
 """The nondeterministic pushdown automaton, and the PDA of a grammar."""
-from typing import Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from .base import find_run
 from .cfg import CFG
 from .limits import (
-    MAX_PDA_MOVES, MAX_RULE_LENGTH, MAX_STACK_HEIGHT, MAX_STACK_SYMBOLS, MAX_STATES, MAX_STEPS,
+    MAX_PATH_SYMBOLS, MAX_PDA_MOVES, MAX_RULE_LENGTH, MAX_STACK_HEIGHT, MAX_STACK_SYMBOLS, MAX_STATES, MAX_STEPS,
     MachineError, check_names, check_same, check_symbols, check_word,
 )
 
@@ -95,15 +95,10 @@ class PDA(BaseModel):
 
     # --- running a word ---
 
-    def search(self, word: str, max_steps: int = MAX_STEPS, max_stack: int = MAX_STACK_HEIGHT,
-               fewest: Optional[Dict[str, float]] = None) -> Tuple[Optional[bool], Optional[List[Config]]]:
-        """
-        (True, run), (False, None), or (None, None) when a limit hid part of the search.
-
-        `fewest` is only for a PDA that can accept no run before popping everything
-        above its bottom symbol: see _fewest_to_pop.
-        """
-        bounded = _BoundedStack(self, max_stack, fewest)
+    def search(self, word: str, max_steps: int = MAX_STEPS,
+               max_stack: int = MAX_STACK_HEIGHT) -> Tuple[Optional[bool], Optional[List[Config]]]:
+        """(True, run), (False, None), or (None, None) when a limit hid part of the search."""
+        bounded = _Bounded(self, max_stack)
         accepted, path = find_run(bounded, word, max_steps)
         if accepted is False and bounded.cut:
             return None, None
@@ -112,7 +107,10 @@ class PDA(BaseModel):
     def run(self, word: str) -> dict:
         check_word(word, self.alphabet)
         accepted, path = self.search(word)
-        return {
+        too_large = path is not None and sum(len(stack) + 1 for _, _, stack in path) > MAX_PATH_SYMBOLS
+        if too_large:
+            path = None
+        result = {
             "machine": "pda",
             "word": word,
             "outcome": {True: "accepted", False: "rejected", None: "undecided"}[accepted],
@@ -121,32 +119,46 @@ class PDA(BaseModel):
             "path": None if path is None else
                     [{"state": s, "position": p, "stack": list(stack)} for s, p, stack in path],
         }
+        if too_large:
+            result["path_note"] = "The accepting run is too large to show. The answer itself is complete."
+        return result
 
 
-class _BoundedStack:
-    """A PDA that does not follow a run whose stack grows too high, and remembers that it did not."""
+# --- pruning: a configuration is dropped only when no run from it can accept ---
 
-    def __init__(self, pda: PDA, max_stack: int, fewest: Optional[Dict[str, float]] = None):
-        self.pda = pda
-        self.max_stack = max_stack
-        self.fewest = fewest
-        self.cut = False
+def _moves_of(pda: PDA) -> Iterator[Tuple[str, str, str, List[str]]]:
+    """(symbol read or "", stack top, next state, symbols pushed) for every transition."""
+    for by_symbol in pda.transitions.values():
+        for read, by_top in by_symbol.items():
+            for top, moves in by_top.items():
+                for target, push in moves:
+                    yield read, top, target, push
 
-    def start(self, word: str) -> Config:
-        return self.pda.start(word)
 
-    def moves(self, config: Config, word: str) -> Iterator[Config]:
-        for following in self.pda.moves(config, word):
-            _, position, stack = following
-            if self.fewest and sum(self.fewest[symbol] for symbol in stack[:-1]) > len(word) - position:
-                continue  # more to pop than there is input left: this run cannot accept
-            if len(stack) > self.max_stack:
-                self.cut = True
-            else:
-                yield following
-
-    def is_accepting(self, config: Config, word: str) -> bool:
-        return self.pda.is_accepting(config, word)
+def _can_start(pda: PDA) -> Tuple[Dict[str, Set[str]], Dict[str, bool]]:
+    """
+    For each stack symbol: the input symbols that can be the first one read while
+    it is being removed, and whether it can be removed without reading. States
+    are ignored, so both may say yes too often, never too rarely.
+    """
+    first: Dict[str, Set[str]] = {symbol: set() for symbol in pda.stack_alphabet}
+    silent = {symbol: False for symbol in pda.stack_alphabet}
+    changed = True
+    while changed:
+        changed = False
+        for read, top, _, push in _moves_of(pda):
+            found, all_silent = ({read}, False) if read else (set(), True)
+            if not read:
+                for pushed in push:
+                    found |= first[pushed]
+                    if not silent[pushed]:
+                        all_silent = False
+                        break
+            if not found <= first[top] or (all_silent and not silent[top]):
+                first[top] |= found
+                silent[top] = silent[top] or all_silent
+                changed = True
+    return first, silent
 
 
 def _fewest_to_pop(pda: PDA) -> Dict[str, float]:
@@ -155,14 +167,74 @@ def _fewest_to_pop(pda: PDA) -> Dict[str, float]:
     changed = True
     while changed:
         changed = False
-        for by_symbol in pda.transitions.values():
-            for symbol, by_top in by_symbol.items():
-                for top, moves in by_top.items():
-                    for _, push in moves:
-                        cost = len(symbol) + sum(fewest[pushed] for pushed in push)
-                        if cost < fewest[top]:
-                            fewest[top], changed = cost, True
+        for read, top, _, push in _moves_of(pda):
+            cost = len(read) + sum(fewest[pushed] for pushed in push)
+            if cost < fewest[top]:
+                fewest[top], changed = cost, True
     return fewest
+
+
+def _kept_when_accepting(pda: PDA) -> Optional[int]:
+    """
+    How many cells at the bottom of the stack need not be popped before accepting:
+    0 for empty stack, 1 for a PDA that only accepts once it is back down to its
+    start symbol (the grammar converter's shape), None when it may accept with anything.
+    """
+    if pda.accept_by == "empty_stack":
+        return 0
+    bottom = pda.start_symbol
+    for _, top, target, push in _moves_of(pda):
+        if bottom in (push[:-1] if top == bottom else push):
+            return None  # the start symbol may appear higher up
+        if target in pda.accept_states and not (top == bottom and push in ([], [bottom])):
+            return None
+    return 1
+
+
+class _Bounded:
+    """
+    A PDA without the runs that cannot accept, or whose stack grows too high.
+    Only the second kind is remembered in `cut`: it makes the answer unknown.
+    """
+
+    def __init__(self, pda: PDA, max_stack: int):
+        self.pda = pda
+        self.max_stack = max_stack
+        self.cut = False
+        self.first, self.silent = _can_start(pda)
+        self.fewest = _fewest_to_pop(pda)
+        self.kept = _kept_when_accepting(pda)
+
+    def _cannot_accept(self, stack: Tuple[str, ...], word: str, position: int) -> bool:
+        if self.kept is not None:
+            needed = sum(map(self.fewest.__getitem__, stack[:len(stack) - self.kept]))
+            if needed > len(word) - position:
+                return True  # more to pop than there is input left
+        if position == len(word):
+            return False
+        # The next symbol must be read by the top, or by one below it once those above are gone.
+        for symbol in stack:
+            if word[position] in self.first[symbol]:
+                return False
+            if not self.silent[symbol]:
+                return True
+        return True
+
+    def start(self, word: str) -> Config:
+        return self.pda.start(word)
+
+    def moves(self, config: Config, word: str) -> Iterator[Config]:
+        for following in self.pda.moves(config, word):
+            _, position, stack = following
+            if self._cannot_accept(stack, word, position):
+                continue
+            if len(stack) > self.max_stack:
+                self.cut = True
+            else:
+                yield following
+
+    def is_accepting(self, config: Config, word: str) -> bool:
+        return self.pda.is_accepting(config, word)
 
 
 def cfg_to_pda(cfg: CFG, accept_by: AcceptBy = "final_state") -> dict:
@@ -193,11 +265,7 @@ def cfg_to_pda(cfg: CFG, accept_by: AcceptBy = "final_state") -> dict:
         transitions={"q0": {EPSILON: {bottom: [("q1", [cfg.start_variable, bottom])]}}, "q1": loop},
     )
 
-    # This PDA accepts only once it is back down to its bottom symbol, so runs that
-    # cannot get there may be dropped. Without this, left recursion never ends.
-    fewest = _fewest_to_pop(pda)
-
     def by_pda(word: str) -> Optional[bool]:
-        return pda.search(word, CHECK_STEPS, CHECK_STACK_HEIGHT, fewest)[0]
+        return pda.search(word, CHECK_STEPS, CHECK_STACK_HEIGHT)[0]
 
     return {"pda": pda, "checked": check_same(cfg.accepts, by_pda, cfg.terminals, CHECK_WORDS)}

@@ -7,7 +7,7 @@ involved, the user supplies the machine, and no answer says it is `valid`.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from core.machines import (
@@ -30,35 +30,40 @@ router = APIRouter(prefix="/machines", dependencies=[Depends(verify_api_key)])
 rate_limit = limiter.shared_limit("120/minute", scope="machines")
 
 
-class NFARun(BaseModel):
+class Body(BaseModel):
+    # An unknown field is refused: a misspelt option would otherwise be silently ignored.
+    model_config = ConfigDict(extra="forbid")
+
+
+class NFARun(Body):
     nfa: NFA
     word: str = Field(max_length=MAX_WORD_LENGTH)
 
 
-class NFAInput(BaseModel):
+class NFAInput(Body):
     nfa: NFA
 
 
-class RegexInput(BaseModel):
+class RegexInput(Body):
     regex: str = Field(max_length=MAX_REGEX_LENGTH)
 
 
-class CFGRun(BaseModel):
+class CFGRun(Body):
     cfg: CFG
     word: str = Field(max_length=MAX_WORD_LENGTH)
 
 
-class CFGInput(BaseModel):
+class CFGInput(Body):
     cfg: CFG
     accept_by: AcceptBy = "final_state"
 
 
-class PDARun(BaseModel):
+class PDARun(Body):
     pda: PDA
     word: str = Field(max_length=MAX_WORD_LENGTH)
 
 
-class TMRun(BaseModel):
+class TMRun(Body):
     tm: TuringMachine
     word: str = Field(max_length=MAX_WORD_LENGTH)
 

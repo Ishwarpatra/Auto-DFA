@@ -145,7 +145,7 @@ class Machine(Protocol[Config]):
 - `(False, None)`: every run has been followed and none accepts.
 - `(None, None)`: the limit was reached first. The answer is **unknown**.
 
-`simulate` is the same without the run. A `None` must reach the user as "undecided after N steps", never as "rejected". A PDA can grow its stack for ever and a TM need not halt, so this case is real. A PDA run also answers `None` when it had to drop a run because its stack grew past the limit.
+`simulate` is the same without the run. A `None` must reach the user as "undecided after N steps", never as "rejected". A PDA can grow its stack for ever and a TM need not halt, so this case is real. A PDA run also answers `None` when it had to drop a run because its stack grew past the limit. It first drops the runs that cannot accept, which is not such a loss.
 
 `simulate` answers `False` for a Turing machine that goes round in circles, which does not tell the user why. `TuringMachine.run` is therefore separate: it reports `loops` when a whole configuration comes back.
 

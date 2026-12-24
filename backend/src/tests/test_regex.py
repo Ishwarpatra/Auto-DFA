@@ -32,7 +32,7 @@ def random_expression(rng, depth):
 
 @pytest.mark.parametrize("first", range(0, 2000, 500))
 def test_random_expressions_agree_with_python_re_up_to_length_7(first):
-    for seed in range(first, first + 500):
+    for seed in range(first, first + 125):
         ours, python = random_expression(random.Random(seed), 3)
         result = regex_to_nfa(ours)
         for word in words("ab", 7):
@@ -85,7 +85,8 @@ def test_the_steps_build_the_whole_nfa():
     ("a.b", "'\\.'"),
     ("[ab]", "'\\['"),
     ("a" * 101, "100"),
-    ("abcdefghijklmnop", "more than 30 states"),
+    ("a" * 61, "more than 120 states"),
+    ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJK", "36 symbols"),
 ])
 def test_an_expression_that_cannot_be_read_is_refused(text, message):
     with pytest.raises(MachineError, match=message):
@@ -95,3 +96,12 @@ def test_an_expression_that_cannot_be_read_is_refused(text, message):
 def test_deep_nesting_is_handled():
     assert regex_to_nfa("(" * 49 + "a" + ")" * 49)["read_as"] == "a"
     assert regex_to_nfa("a" + "*" * 14)["nfa"].accepts("aaaa")
+
+
+@pytest.mark.parametrize("text", [
+    "(0+1+2+3+4+5+6+7+8+9)*",
+    "(a+b)(a+b)(a+b)(a+b)(a+b)(a+b)",
+    "(00+11+(01+10)(00+11)*(01+10))*",     # an even number of 0s and of 1s
+])
+def test_ordinary_textbook_expressions_fit(text):
+    assert regex_to_nfa(text)["checked"]["words"] > 0

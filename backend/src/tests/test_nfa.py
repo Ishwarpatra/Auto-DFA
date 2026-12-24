@@ -1,4 +1,7 @@
 """NFA and epsilon-NFA: running a word, and subset construction step by step."""
+import json
+import time
+
 import pytest
 
 from core.machines import NFA, ConversionError, MachineError, find_run, simulate, subset_construction
@@ -122,7 +125,7 @@ def test_a_dfa_over_the_state_limit_is_refused_not_cut_short():
     {"transitions": {"q0": {"x": ["q0"]}}},
     {"transitions": {"q0": {"0": ["nowhere"]}}},
     {"states": ["q0", "q0", "q1", "q2"]},
-    {"states": [f"q{i}" for i in range(31)]},
+    {"states": [f"q{i}" for i in range(121)]},
     {"states": ["q0", "q1", "q2", ""]},
     {"states": ["q0", "q1", "q2", "\ud800"]},
     {"alphabet": ["0", "1", "10"]},
@@ -159,3 +162,51 @@ def test_find_run_returns_the_run_and_keeps_the_three_answers_apart():
     assert find_run(Counter(), "", 100) == (True, [0, 1, 2, 3])
     assert find_run(Counter(), "", 2) == (None, None)
     assert simulate(Counter(), "", 2) is None
+
+
+def test_a_target_listed_many_times_is_kept_once():
+    nfa = NFA(states=["p"], alphabet=["a"], start_state="p", accept_states=[],
+              transitions={"p": {"a": ["p"] * 5000}})
+    assert nfa.transitions == {"p": {"a": ["p"]}}
+
+
+def test_steps_too_long_to_send_are_left_out_but_the_dfa_is_not():
+    # "The 8th symbol from the end is 1", with 36 symbols and long names: 256 DFA states, 9216 steps.
+    names = [f"state-number-{i:07d}" for i in range(9)]
+    symbols = list("10abcdefghijklmnopqrstuvwxyz23456789")
+    transitions = {names[0]: {s: [names[0]] + ([names[1]] if s == "1" else []) for s in symbols}}
+    for i in range(1, 8):
+        transitions[names[i]] = {s: [names[i + 1]] for s in symbols}
+    nfa = NFA(states=names, alphabet=symbols, start_state=names[0], accept_states=[names[8]],
+              transitions=transitions)
+    result = subset_construction(nfa)
+    assert len(result["dfa"].states) == 256 and len(result["subsets"]) == 256
+    assert result["steps"] is None and "too large" in result["steps_note"]
+
+
+def worst_nfa():
+    """120 states, 256 DFA states of about 115 NFA states each, 36 symbols, dense epsilon moves."""
+    symbols = list("10abcdefghijklmnopqrstuvwxyz23456789")
+    core = [f"{i}" for i in range(9)]
+    rest = [f"{i}" for i in range(9, 120)]
+    transitions = {core[0]: {s: [core[0]] + ([core[1]] if s == "1" else []) for s in symbols}}
+    for i in range(1, 8):
+        transitions[core[i]] = {s: [core[i + 1]] for s in symbols}
+    transitions[core[0]][""] = [rest[0]]
+    for i, state in enumerate(rest):
+        transitions[state] = {"": rest[i + 1:i + 40]}
+    return {"states": core + rest, "alphabet": symbols, "start_state": core[0], "accept_states": [core[8]],
+            "transitions": transitions}
+
+
+def test_the_largest_nfa_stays_fast_and_small():
+    machine = worst_nfa()
+    assert len(json.dumps({"nfa": machine}, separators=(",", ":"))) < 64 * 1024   # it fits in one request
+    started = time.perf_counter()
+    nfa = NFA(**machine)
+    converted = subset_construction(nfa)
+    run = nfa.run("1" * 200)
+    assert time.perf_counter() - started < 10     # well under a second without coverage
+    assert len(converted["dfa"].states) == 256 and converted["steps"] is None
+    sent = {**converted, "dfa": converted["dfa"].model_dump()}
+    assert len(json.dumps(sent)) < 1_000_000 and len(json.dumps(run)) < 1_000_000

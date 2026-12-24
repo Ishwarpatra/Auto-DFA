@@ -8,7 +8,7 @@ no "one or more" sign. Symbols are letters and digits; spaces are ignored.
 import string
 from typing import Dict, List, Tuple
 
-from .limits import MAX_STATES, MachineError, check_same
+from .limits import MAX_NFA_STATES, MAX_SYMBOLS, MachineError, check_same
 from .nfa import NFA
 
 MAX_REGEX_LENGTH = 100
@@ -141,8 +141,8 @@ def regex_to_nfa(text: str) -> dict:
     steps: List[dict] = []
 
     def state() -> str:
-        if len(states) >= MAX_STATES:
-            raise MachineError(f"This expression needs an NFA with more than {MAX_STATES} states.")
+        if len(states) >= MAX_NFA_STATES:
+            raise MachineError(f"This expression needs an NFA with more than {MAX_NFA_STATES} states.")
         states.append(f"q{len(states)}")
         return states[-1]
 
@@ -173,11 +173,13 @@ def regex_to_nfa(text: str) -> dict:
         return start, accept
 
     start, accept = build(tree)
+    if len(alphabet) > MAX_SYMBOLS:
+        raise MachineError(f"Expressions with more than {MAX_SYMBOLS} symbols are not supported.")
     nfa = NFA(states=states, alphabet=sorted(alphabet), start_state=start,
               accept_states=[accept], transitions=transitions)
     return {
         "read_as": render(tree),
         "nfa": nfa,
         "steps": steps,
-        "checked": check_same(lambda word: matches(tree, word), nfa.accepts, nfa.alphabet),
+        "checked": check_same(lambda word: matches(tree, word), nfa.acceptor(), nfa.alphabet),
     }

@@ -4,7 +4,7 @@ The deterministic Turing machine, run with a step limit.
 The tape is endless both ways, the head moves left or right on every step, the
 machine stops on entering an accept state, and it rejects when no move applies.
 """
-from typing import Dict, Iterator, List, Literal, Tuple
+from typing import Dict, Iterator, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -14,6 +14,11 @@ from .limits import (
 
 Config = Tuple[str, int, frozenset]  # state, head, {(position, symbol)} of the non-blank cells
 Move = Tuple[str, str, Literal["L", "R"]]  # next state, symbol to write, direction
+
+
+def _cell_hash(position: int, symbol: str) -> int:
+    # Positions are numbered from 0 first: hash(-1) == hash(-2) in Python.
+    return hash((2 * position if position >= 0 else -2 * position - 1, symbol))
 
 
 class TuringMachine(BaseModel):
@@ -99,12 +104,12 @@ class TuringMachine(BaseModel):
         tape = dict(enumerate(word))
         state, head = self.start_state, 0
         path: List[dict] = []
+        repeats: Optional[int] = None
         # A running hash of the tape, so that configurations can be remembered cheaply.
         mark = 0
-        for cell in tape.items():
-            mark ^= hash(cell)
-        seen = {(state, head, mark): 0}
-        repeats = None
+        for position, symbol in tape.items():
+            mark ^= _cell_hash(position, symbol)
+        seen: Dict[tuple, List[int]] = {(state, head, mark): [0]}  # every step with that key
 
         while True:
             if state in self.accept_states:
@@ -120,18 +125,20 @@ class TuringMachine(BaseModel):
                 break
             state, write, direction = move
             if read != self.blank:
-                mark ^= hash((head, read))
+                mark ^= _cell_hash(head, read)
             if write != self.blank:
-                mark ^= hash((head, write))
+                mark ^= _cell_hash(head, write)
             self._write(tape, head, write)
             head += 1 if direction == "R" else -1
             path.append({"state": state, "head": head, "wrote": write, "move": direction})
 
-            earlier = seen.setdefault((state, head, mark), len(path))
-            # Equal hashes are not proof: rebuild the earlier tape and compare.
-            if earlier < len(path) and self._tape_after(word, path[:earlier]) == tape:
-                outcome, repeats = "loops", earlier
+            alike = seen.setdefault((state, head, mark), [])
+            # Equal hashes are not proof: rebuild each earlier tape and compare.
+            repeats = next((step for step in alike if self._tape_after(word, path[:step]) == tape), None)
+            if repeats is not None:
+                outcome = "loops"
                 break
+            alike.append(len(path))
 
         first, last = (min(tape), max(tape)) if tape else (0, -1)
         result = {

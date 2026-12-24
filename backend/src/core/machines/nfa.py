@@ -1,10 +1,10 @@
 """The nondeterministic finite automaton, with or without epsilon moves."""
-from typing import Dict, Iterable, Iterator, List, Literal, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, Iterator, List, Literal, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from .base import find_run
-from .limits import MAX_STATES, MachineError, check_names, check_symbols, check_word
+from .limits import MAX_NFA_STATES, MachineError, check_names, check_symbols, check_word
 
 EPSILON = ""
 
@@ -24,7 +24,7 @@ class NFA(BaseModel):
 
     @model_validator(mode="after")
     def validate_integrity(self):
-        check_names(self.states, "state", MAX_STATES)
+        check_names(self.states, "state", MAX_NFA_STATES)
         check_symbols(self.alphabet)
         states, symbols = set(self.states), set(self.alphabet) | {EPSILON}
         if self.start_state not in states:
@@ -39,6 +39,7 @@ class NFA(BaseModel):
                     raise MachineError("A transition reads a symbol that is not in the alphabet.")
                 if not states.issuperset(targets):
                     raise MachineError("A transition goes to a state that does not exist.")
+                row[symbol] = list(dict.fromkeys(targets))  # listing a target twice adds nothing
         return self
 
     # --- sets of states ---
@@ -89,6 +90,26 @@ class NFA(BaseModel):
 
     def accepts(self, word: str) -> bool:
         return self._search(word)[0] is True
+
+    def acceptor(self) -> Callable[[str], bool]:
+        """
+        `accepts` for many words: it works on sets of states and remembers each
+        step, so a large NFA is not searched again for every word.
+        """
+        reach = {state: self.closure([state]) for state in self.states}
+        taken: Dict[Tuple[FrozenSet[str], str], FrozenSet[str]] = {}
+        start, accept = frozenset(reach[self.start_state]), set(self.accept_states)
+
+        def accepts(word: str) -> bool:
+            current = start
+            for symbol in word:
+                if (current, symbol) not in taken:
+                    targets = self.move(current, symbol)
+                    taken[current, symbol] = frozenset().union(*(reach[target] for target in targets))
+                current = taken[current, symbol]
+            return not accept.isdisjoint(current)
+
+        return accepts
 
     def run(self, word: str) -> dict:
         check_word(word, self.alphabet)
