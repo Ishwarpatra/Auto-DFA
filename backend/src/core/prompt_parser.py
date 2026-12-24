@@ -204,7 +204,7 @@ def _unify_phrasing(text: str) -> str:
     text = _sub(r"\b(?:(?:that|which) )?(?:leaves?|leaving|gives?|giving|has|have|having|with) (?:(?:a|the) )?"
                 r"remainder (?:of )?(\d+) (?:(?:when|if|after) (?:(?:it is|they are|being) )?divided by"
                 r"|on (?:being )?divi(?:ded|sion) by|(?:after|upon) division by) (\d+)\b", r"mod~ \2 is \1", text)
-    text = _sub(r"\b(even|odd) numbers of (?=(?:zeroe?s|ones|[0-9a-z]'?s|\u00a7\d+\u00a7)(?![\w]))", r"\1 number of ", text)
+    text = _sub(r"\b(even|odd) numbers of (?=(?:zeroe?s|ones|symbols|characters|letters|digits|bits|chars|[0-9a-z]'?s|\u00a7\d+\u00a7)(?![\w])|(?:[0-9a-z]|\u00a7\d+\u00a7)(?=$| and\b| or\b))", r"\1 number of ", text)
     # "containing 00 as a suffix" is "ending with 00"
     text = _sub(r"\b(contains?|containing) (\u00a7\d+\u00a7|[0-9a-z]+) as (?:(?:a|an|the|its) )?(prefix|suffix)\b",
                 lambda m: f"{_AS_VERB[m[3].lower()][m[1].lower()]} with {m[2]}", text)
@@ -1406,10 +1406,25 @@ def _separate_conditions(body: str) -> str:
     return body
 
 
+# "at least two 0s or two 1s next to each other": do the last words belong to both counts?
+_SYMS = r"(?:zeroe?s|ones|[0-9a-z]'?s|\u00a7\d+\u00a7'?s?)"
+_SHARED_ADJACENCY = (
+    rf"\b{_NUM} {_SYMS} (?:and|or) (?:(?:at least|at most|exactly|more than|fewer than) )?(?:{_NUM} )?{_SYMS} "
+    r"(?P<words>next to each other|adjacent to each other|side by side|in a row|consecutively|together"
+    r"|back to back)\b")
+
+# The only openings under which the first half of "A and B, or C and D" says nothing about the
+# second: a verb, or a bare subject and then a verb. "strings of odd length that ..." does.
+_BARE_GROUP = (
+    r"(?:(?:(?:all|the) )?(?:binary )?(?:strings?|words?|numbers?) (?:(?:that|which) )?)?"
+    r"(?:starts?|starting|begins?|beginning|ends?|ending|contains?|containing|has|have|having)\b")
+
+
 def _two_groups(body: str) -> Optional[Tuple[str, str]]:
     """
     "A and B, or C and D": the comma says how the conditions group. Only that shape,
-    with a verb after the "or" and no "not" before it that could reach across.
+    with a verb after the "or", no "not" before it that could reach across, and
+    nothing at either end that could be meant for both halves.
     """
     parts = body.split(", or ")
     if len(parts) != 2:
@@ -1419,6 +1434,11 @@ def _two_groups(body: str) -> Optional[Tuple[str, str]]:
         if "," in part or not re.search(r" and ", part, re.I) or re.search(r"\bor\b", part, re.I):
             return None
     if re.search(_NEGATION, first, re.I) or not re.match(r"(?:starts?|begins?|ends?|contains?|has|have)\b", second, re.I):
+        return None
+    lead = _prefix_of(_LEAD_IN, first)
+    if lead["only_first"] or lead["only"] or not re.match(_BARE_GROUP, first[lead.end():].strip(), re.I):
+        return None
+    if re.search(r"\b(?:except|excluding|other than|unless|but)\b", body, re.I):
         return None
     return first, second
 
@@ -1501,6 +1521,13 @@ def parse_prompt(prompt: str) -> LogicSpec:
     text = re.sub(r"[\s.!?]+$", "", text)
     text, quoted = _hide_quotes(text)
     text, declared = _take_alphabets(text, quoted)
+    shared = re.search(_SHARED_ADJACENCY, text, re.I)
+    if shared:
+        _fail(f"It is not clear whether \"{shared['words'].lower()}\" belongs to both counts. Say what must appear "
+              "together in each condition, for example \"contains 00 or contains 11\".")
+    if re.search(r"\b(?:every|each) (?:run|block)s?\b", text, re.I):
+        _fail("\"Every run\" does not say what the strings must do. To require one, write "
+              "\"contains a run of at least 3 0s\".")
     groups = _two_groups(text)
     if groups:
         (_, first), (_, second) = (_conditions(_body(part), quoted) for part in groups)
@@ -1509,10 +1536,12 @@ def parse_prompt(prompt: str) -> LogicSpec:
             LogicSpec(logic_type="AND", alphabet=list(alphabet), children=[_spec(a, alphabet) for a in group])
             for group in (first, second)])
         check_spec(spec)
+        for group in spec.children:
+            _check_satisfiable(group)
         return spec
 
     body = _body(text)
-    balanced = _balanced(body)
+    balanced = _balanced(re.sub(r"\u00a7(\d+)\u00a7", lambda m: quoted[int(m[1])], body))
     if balanced:
         alphabet = _alphabet([balanced], declared)
         if set(alphabet) != set(balanced.pattern):

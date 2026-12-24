@@ -559,7 +559,9 @@ def _condition(spec: LogicSpec) -> str:
         parts = [f"({_condition(c)})" if c.children else _condition(c) for c in spec.children]
         return f" {kind.lower()} ".join(parts)
     if kind == "NOT":
-        return f"do not ({_condition(spec.children[0])})"
+        inner = _condition(spec.children[0])
+        # "are, read as binary numbers, at least 6" takes its "not" after the verb
+        return f"are not{inner[3:]}" if inner.startswith("are, ") else f"do not ({inner})"
     words: Dict[str, str] = {
         "STARTS_WITH": "start with", "NOT_STARTS_WITH": "do not start with",
         "ENDS_WITH": "end with", "NOT_ENDS_WITH": "do not end with",

@@ -231,12 +231,15 @@ class DeterministicValidator:
             if not 0 <= r < k:
                 raise ValueError("invalid remainder condition")
             base, digit = self._radix(alphabet)
-            symbols = sorted(digit)
-            # state: how often each digit was read, modulo k
-            return ((0,) * len(symbols) if len(symbols) <= 3 else 0,
-                    (lambda s, c: tuple((n + (c == d)) % k for n, d in zip(s, symbols))) if len(symbols) <= 3
+            # a digit that is a multiple of k adds nothing, so it need not be counted
+            symbols = sorted(d for d in digit if digit[d] % k)
+            # state: how often each digit was read, modulo k. With more than two digits that
+            # is too many states to check, so the running sum is kept instead.
+            few = len(symbols) <= 2
+            return ((0,) * len(symbols) if few else 0,
+                    (lambda s, c: tuple((n + (c == d)) % k for n, d in zip(s, symbols))) if few
                     else (lambda s, c: (s + digit[c]) % k),
-                    (lambda s: sum(n * digit[d] for n, d in zip(s, symbols)) % k == r) if len(symbols) <= 3
+                    (lambda s: sum(n * digit[d] for n, d in zip(s, symbols)) % k == r) if few
                     else (lambda s: s == r))
 
         if lt == "SAME_ENDS":

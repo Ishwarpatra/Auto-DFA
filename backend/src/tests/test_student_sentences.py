@@ -154,3 +154,74 @@ def test_sentence_without_a_single_reading_is_refused(sentence):
         architect.design(analyst.analyze(sentence))
     assert 0 < len(str(error.value)) < 300
     assert "~" not in str(error.value)
+
+
+# Found in review: the words that open or close one half were meant for both, so the
+# sentence is refused rather than applying them to one half only.
+SCOPE_OVER_BOTH_HALVES = [
+    "binary strings of odd length that start with 0 and end with 0, or start with 1 and end with 1",
+    "binary numbers divisible by 3 that start with 1 and end with 0, or end with 1 and contain 00",
+    "strings of even length that start with 0 and end with 1, or start with 1 and end with 0",
+    "non-empty strings that start with 0 and end with 1, or start with 1 and end with 0",
+    "odd numbers that start with 1 and contain 00, or end with 1 and contain 11",
+    "strings of length 4 that start with 0 and end with 1, or start with 1 and end with 0",
+    "ternary strings that end with 1 and start with 2, or have remainder 1 when divided by 3 and contain 00",
+    "has even length and has even number of 1s, or has odd number of 1s and ends with 1 except the empty string",
+    # "next to each other" after two counts
+    "at least two 0s or two 1s next to each other",
+    "at least two 0s and two 1s next to each other",
+    "at most two 0s or two 1s next to each other",
+    "exactly two 0s or two 1s next to each other",
+    "at least two a's or two b's side by side",
+    "at least two 0s or at least two 1s next to each other",
+    "at least 2 zeros and 2 ones next to each other",
+    "at least two 0s or two 1s in a row",
+    # fragments
+    "every run of at least 3 0s",
+    "every block of at least two 0s",
+    "has length 3 and has length 4, or contains 00 and ends with 1",
+]
+
+
+@pytest.mark.parametrize("sentence", SCOPE_OVER_BOTH_HALVES)
+def test_a_sentence_found_to_be_guessed_is_refused(sentence):
+    with pytest.raises(ValueError):
+        analyst.analyze(sentence)
+
+
+# Wordings that must keep the reading they already had.
+STILL_READ = [
+    ("binary strings that start with 0 and end with 0, or start with 1 and end with 1",
+     lambda s: s != "" and s[0] == s[-1]),
+    ("design a DFA that accepts strings which start with 0 and end with 1, or start with 1 and end with 0",
+     lambda s: s != "" and s[0] != s[-1]),
+    ("strings with even numbers of symbols", lambda s: len(s) % 2 == 0),
+    ("strings with even numbers of bits", lambda s: len(s) % 2 == 0),
+    ("strings with even numbers of 1", lambda s: s.count("1") % 2 == 0),
+    ("odd numbers of 0", lambda s: s.count("0") % 2 == 1),
+    ("equal number of '01' and '10'", lambda s: places(s, "01") == places(s, "10")),
+    ("contains 00 or two 1s next to each other", lambda s: "00" in s or "11" in s),
+]
+
+
+@pytest.mark.parametrize("sentence,meaning", STILL_READ, ids=[s for s, _ in STILL_READ])
+def test_a_wording_keeps_its_reading(sentence, meaning):
+    spec = analyst.analyze(sentence)
+    dfa = architect.design(spec)
+    assert [w for w in words("01", "01") if run(dfa, w) != meaning(w)][:5] == []
+    assert validator.validate(dfa, spec) == (True, "Passed")
+
+
+@pytest.mark.parametrize("modulus", [59, 100])
+def test_a_ternary_digit_sum_with_a_large_divisor_is_still_checked(modulus):
+    spec = analyst.analyze(f"ternary strings whose sum of digits is divisible by {modulus}")
+    dfa = architect.design(spec)
+    assert validator.validate(dfa, spec) == (True, "Passed")
+
+
+def test_a_negated_value_bound_reads_as_english():
+    from core.teaching.explain import explain
+
+    spec = analyst.analyze("binary numbers not greater than 5")
+    language = explain(spec, architect.design(spec))["language"]
+    assert "do not (are" not in language
