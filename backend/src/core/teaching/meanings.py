@@ -345,6 +345,117 @@ def _occurrences(pattern: str, n: int, at_least: bool) -> Tracker:
                    (f"How many times {shown} has appeared, and how much of it the string read ends with.",))
 
 
+def _followed_by(first: str, then: str) -> Tracker:
+    """state: the longest ending that may still grow into first + then, or None once one failed."""
+    whole, shown, after = first + then, show(first), show(then)
+
+    def pending(text):
+        return any(text.startswith(first, i) for i in range(len(text)))
+
+    def step(state, symbol):
+        if state is None:
+            return None
+        text = state + symbol
+        for i in range(len(text)):
+            if text.startswith(first, i) and not then.startswith(text[i + len(first):][:len(then)]):
+                return None
+        return next((text[-size:] for size in range(min(len(text), len(whole) - 1), 0, -1)
+                     if text.endswith(whole[:size])), "")
+
+    def fact(state):
+        if state is None:
+            return f"Some {shown} was not followed by {after}."
+        if pending(state):
+            return f"{shown} has appeared and {after} has not yet followed it in full."
+        return f"Every {shown} read so far is followed by {after}."
+
+    def reason(before, symbol, following):
+        if before is None:
+            return "This has already failed, and reading more cannot change that."
+        if following is None:
+            return f'"{symbol}" is not what has to follow {shown}.'
+        return fact(following)
+
+    return Tracker("", step, lambda s: s is not None and not pending(s), lambda s: (fact(s),), reason,
+                   (f"Whether a {shown} is still waiting for {after}, or one has already failed.",))
+
+
+def _not_before(first: str, second: str) -> Tracker:
+    """state: 0 no first symbol yet, 1 seen, 2 the second symbol came after it."""
+    a, b = show(first), show(second)
+
+    def step(state, symbol):
+        if state == 2 or (state == 1 and symbol == second):
+            return 2
+        return 1 if symbol == first else state
+
+    def fact(state):
+        return (f"No {a} has been read.", f"{a} has been read, so no {b} may follow.",
+                f"A {b} came after a {a}.")[state]
+
+    def reason(before, symbol, after):
+        return fact(after)
+
+    return Tracker(0, step, lambda s: s != 2, lambda s: (fact(s),), reason,
+                   (f"Whether {a} has appeared, and whether {b} came after it.",))
+
+
+def _value_bound(alphabet: List[str], bound: int, at_least: bool) -> Tracker:
+    """The string read as a number, counted no further than bound + 1."""
+    base, digit = DeterministicValidator._radix(alphabet)
+    wanted = "at least" if at_least else "at most"
+
+    def step(value, symbol):
+        return min(bound + 1, value * base + digit[symbol])
+
+    def fact(value):
+        return (f"The number read is more than {bound}." if value > bound
+                else f"The number read so far is {value}.")
+
+    def reason(before, symbol, after):
+        return (f'Appending "{symbol}" turns the value v into {base}v + {digit[symbol]}; '
+                f"values above {bound} are all alike.")
+
+    return Tracker(0, step, lambda v: v >= bound if at_least else v <= bound, lambda s: (fact(s),), reason,
+                   (f"The value of the number read, enough to tell whether it is {wanted} {bound}.",))
+
+
+def _count_difference(first: str, second: str, k: int) -> Tracker:
+    a, b = show(first), show(second)
+
+    def step(state, symbol):
+        return (state + (symbol == first) - (symbol == second)) % k
+
+    def fact(state):
+        return f"The number of {a}s minus the number of {b}s leaves remainder {state} when divided by {k}."
+
+    def reason(before, symbol, after):
+        if symbol == first:
+            return "The difference goes up by one."
+        if symbol == second:
+            return "The difference goes down by one."
+        return "This symbol is not counted."
+
+    return Tracker(0, step, lambda s: s == 0, lambda s: (fact(s),), reason,
+                   (f"The difference of the two counts, modulo {k}.",))
+
+
+def _digit_sum(alphabet: List[str], k: int, r: int) -> Tracker:
+    digit = DeterministicValidator._radix(alphabet)[1]
+
+    def step(state, symbol):
+        return (state + digit[symbol]) % k
+
+    def fact(state):
+        return f"The sum of the digits read leaves remainder {state} when divided by {k}."
+
+    def reason(before, symbol, after):
+        return f"Adding {digit[symbol]} takes the remainder from {before} to {after}."
+
+    return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason,
+                   (f"The sum of the digits, modulo {k}.",))
+
+
 def _combined(kind: str, parts: List[Tracker]) -> Tracker:
     if not parts:
         raise ValueError(f"{kind} without conditions")
@@ -409,6 +520,20 @@ def tracker_for(spec: LogicSpec, alphabet: List[str]) -> Tracker:
         return _value(alphabet, 2, True)
     if kind == "SAME_ENDS":
         return _same_ends()
+    if kind == "FOLLOWED_BY":
+        first, then = target.split(":")
+        return _followed_by(first, then)
+    if kind == "NOT_BEFORE":
+        first, second = target.split(":")
+        return _not_before(first, second)
+    if kind in ("VALUE_MIN", "VALUE_MAX"):
+        return _value_bound(alphabet, int(target), kind == "VALUE_MIN")
+    if kind == "COUNT_DIFF_MOD":
+        first, second, k_text = target.split(":")
+        return _count_difference(first, second, int(k_text))
+    if kind == "SUM_MOD":
+        r, k = (int(part) for part in target.split(":"))
+        return _digit_sum(alphabet, k, r)
     if kind == "VALUE_MOD":
         r, k = (int(part) for part in target.split(":"))
         return _value(alphabet, k, True, r)
@@ -434,7 +559,11 @@ def _condition(spec: LogicSpec) -> str:
         parts = [f"({_condition(c)})" if c.children else _condition(c) for c in spec.children]
         return f" {kind.lower()} ".join(parts)
     if kind == "NOT":
-        return f"do not ({_condition(spec.children[0])})"
+        inner = _condition(spec.children[0])
+        # "are, read as binary numbers, at least 6" takes its "not" after the verb
+        # only for a single condition: "not (A and B)" is not "not A, and B"
+        single = inner.startswith("are, ") and not spec.children[0].children
+        return f"are not{inner[3:]}" if single else f"do not ({inner})"
     words: Dict[str, str] = {
         "STARTS_WITH": "start with", "NOT_STARTS_WITH": "do not start with",
         "ENDS_WITH": "end with", "NOT_ENDS_WITH": "do not end with",
@@ -471,6 +600,23 @@ def _condition(spec: LogicSpec) -> str:
         return f"{verb}, read as {named} numbers, divisible by {k}"
     if kind == "SAME_ENDS":
         return "start and end with the same symbol"
+    if kind == "FOLLOWED_BY":
+        first, then = target.split(":")
+        return f"have every {show(first)} immediately followed by {show(then)}"
+    if kind == "NOT_BEFORE":
+        first, second = target.split(":")
+        return f"have no {show(first)} anywhere before a {show(second)}"
+    if kind in ("VALUE_MIN", "VALUE_MAX"):
+        base = DeterministicValidator._radix(spec.alphabet)[0]
+        named = {2: "binary", 10: "decimal"}.get(base, f"base-{base}")
+        bound = "at least" if kind == "VALUE_MIN" else "at most"
+        return f"are, read as {named} numbers, {bound} {int(target)}"
+    if kind == "COUNT_DIFF_MOD":
+        first, second, k_text = target.split(":")
+        return (f'have a number of "{first}"s minus number of "{second}"s that is divisible by {int(k_text)}')
+    if kind == "SUM_MOD":
+        r, k = (int(part) for part in target.split(":"))
+        return f"have a digit sum that leaves remainder {r} when divided by {k}"
     if kind == "VALUE_MOD":
         r, k = (int(part) for part in target.split(":"))
         base = DeterministicValidator._radix(spec.alphabet)[0]

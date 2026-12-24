@@ -391,3 +391,73 @@ def build_occurrences_dfa(alphabet: List[str], pattern: str, n: int, at_least: b
     accepts = [name for (count, _), name in names.items() if (count >= n if at_least else count <= n)]
     return {"states": list(names.values()), "alphabet": alphabet, "start_state": "s0",
             "accept_states": accepts, "transitions": transitions}
+
+
+def _explore(alphabet: List[str], start, step, accepting) -> Dict[str, Any]:
+    """The DFA of the states reachable from start under step."""
+    names, queue, transitions = {start: "s0"}, [start], {}
+    for state in queue:
+        row = {}
+        for symbol in alphabet:
+            following = step(state, symbol)
+            if following not in names:
+                names[following] = f"s{len(names)}"
+                queue.append(following)
+            row[symbol] = names[following]
+        transitions[names[state]] = row
+    return {"states": list(names.values()), "alphabet": alphabet, "start_state": "s0",
+            "accept_states": [name for state, name in names.items() if accepting(state)], "transitions": transitions}
+
+
+def build_followed_by_dfa(alphabet: List[str], first: str, then: str) -> Dict[str, Any]:
+    """
+    Every occurrence of first is immediately followed by then. A state is the longest
+    ending of the string that may still grow into first + then, or None once one failed.
+    """
+    whole = first + then
+
+    def step(state, symbol):
+        if state is None:
+            return None
+        text = state + symbol
+        for i in range(len(text)):
+            if text.startswith(first, i) and not then.startswith(text[i + len(first):][:len(then)]):
+                return None
+        return next((text[-size:] for size in range(min(len(text), len(whole) - 1), 0, -1)
+                     if text.endswith(whole[:size])), "")
+
+    def accepting(state):
+        # an occurrence still waiting for its followers is an ending that starts with first
+        return state is not None and not any(state.startswith(first, i) for i in range(len(state)))
+
+    return _explore(alphabet, "", step, accepting)
+
+
+def build_not_before_dfa(alphabet: List[str], first: str, second: str) -> Dict[str, Any]:
+    """No first symbol anywhere before a second symbol."""
+    def step(state, symbol):
+        if state == "broken" or (state == "seen" and symbol == second):
+            return "broken"
+        return "seen" if symbol == first else state
+
+    return _explore(alphabet, "clean", step, lambda state: state != "broken")
+
+
+def build_value_bound_dfa(alphabet: List[str], bound: int, at_least: bool) -> Dict[str, Any]:
+    """The string read as a number is at least (or at most) bound."""
+    base = len(alphabet)
+
+    def step(value, symbol):
+        return min(value * base + alphabet.index(symbol), bound + 1)
+
+    return _explore(alphabet, 0, step, lambda value: value >= bound if at_least else value <= bound)
+
+
+def build_count_difference_dfa(alphabet: List[str], first: str, second: str, k: int) -> Dict[str, Any]:
+    """The count of first minus the count of second is a multiple of k."""
+    return _explore(alphabet, 0, lambda d, c: (d + (c == first) - (c == second)) % k, lambda d: d == 0)
+
+
+def build_digit_sum_dfa(alphabet: List[str], k: int, r: int) -> Dict[str, Any]:
+    """The sum of the digits leaves remainder r when divided by k."""
+    return _explore(alphabet, 0, lambda total, c: (total + alphabet.index(c)) % k, lambda total: total == r)
