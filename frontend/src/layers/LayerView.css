@@ -1,0 +1,112 @@
+/* The layer view. Every class starts with "layer-"; colours are those of index.css. */
+.layer-view {
+  height: 100%;
+  overflow: auto;
+  padding: 12px;
+  background: var(--bg-primary);
+  overflow-wrap: anywhere;
+  /* The details go beside the list when this box, not the window, is wide. */
+  container-type: inline-size;
+}
+
+.layer-view h2,
+.layer-view h3,
+.layer-view h4,
+.layer-view p {
+  margin-bottom: 8px;
+}
+
+.layer-review {
+  padding: 6px 10px;
+  border: 1px solid var(--accent-warning);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+
+.layer-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.layer-view button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layer-view .layer-tabs button[aria-pressed="true"],
+.layer-view .layer-item[aria-pressed="true"] {
+  border: 2px solid var(--accent-text);
+  font-weight: 700;
+}
+
+.layer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@container (min-width: 720px) {
+  .layer-body {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.layer-box {
+  margin-top: 8px;
+  padding: 8px;
+  border: 2px solid var(--text-muted);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+
+.layer-box > .layer-item,
+.layer-list .layer-item {
+  width: 100%;
+}
+
+.layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+
+.layer-panel {
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+
+.layer-later {
+  color: var(--text-muted);
+}
+
+/* Diagram.jsx fills the nearest positioned box. */
+.layer-diagram {
+  position: relative;
+  height: 340px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.layer-grammar {
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  white-space: pre-wrap;
+}
