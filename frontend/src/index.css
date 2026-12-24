@@ -1,39 +1,58 @@
-/* frontend/src/index.css - deep-sea theme: colours, type and base rules */
+/* frontend/src/index.css - pencil-sketch theme: colours, type and base rules */
+
+@font-face {
+  font-family: 'Patrick Hand';
+  src: url('./assets/fonts/PatrickHand-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Cabin Sketch';
+  src: url('./assets/fonts/CabinSketch-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-display: swap;
+}
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* Water: navy, deeper as the number of the surface goes down */
-  --bg-primary: #081226;
-  --bg-secondary: #0e1b36;
-  --bg-sidebar: #0a1530;
-  --bg-raised: #15264d;
-  --border-color: #2a4474;   /* dividers only */
-  --border-strong: #6284bd;  /* the edge of anything that can be pressed or typed in */
-  --text-primary: #eef4ff;
-  --text-secondary: #c3d2ee;
-  --text-muted: #93a9d1;
+  /* Paper */
+  --bg-primary: #f4f1e8;
+  --bg-secondary: #fffdf7;
+  --bg-sidebar: #efebdf;
+  --bg-raised: #fff1b8;
+  --border-color: #c9c3b0;   /* dividers only */
+  --border-strong: #2b2b2e;  /* the edge of anything that can be pressed or typed in */
 
-  /* Accents: cyan leads, pink marks accepting, gold marks what is moving */
-  --accent-primary: #4de3ff;
-  --accent-text: #7fecff;
-  --accent-pink: #ff5d8f;
-  --signal: #ffd166;
-  --accent-success: #5fe3a1;
-  --accent-warning: #ffc857;
+  /* Pencil */
+  --text-primary: #2b2b2e;
+  --text-secondary: #3d3d44;
+  --text-muted: #55555e;
 
-  --error-bg: #2b1020;
-  --error-border: #b34a6b;
-  --error-text: #ffc2d2;
+  /* Blue ink leads, red ink marks a no, yellow highlighter marks where you are */
+  --accent-primary: #1f5fbf;
+  --accent-text: #1c559f;
+  --accent-red: #a5322a;
+  --signal: #ffd84a;
+  --signal-soft: #ffe27a;
+  --accent-success: #1c559f;
+  --accent-warning: #8a5a00;
 
-  /* Panels stand off the water with a hard pixel shadow */
-  --pixel-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45);
+  --error-bg: #fdecea;
+  --error-border: #a5322a;
+  --error-text: #7a231d;
 
-  /* Monospace for names and controls, which echo tape and symbols; sans for reading */
-  --font-pixel: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
+  /* A drawn box: uneven corners and a second, fainter pencil line under it */
+  --sketch-radius: 255px 14px 225px 14px / 14px 225px 14px 255px;
+  --sheet-radius: 12px 225px 12px 255px / 255px 12px 225px 12px;
+  --sketch-shadow: 2px 3px 0 -1px rgba(43, 43, 46, 0.28), -1px 1px 0 0 rgba(43, 43, 46, 0.18);
+  --highlight: repeating-linear-gradient(-48deg, #ffe27a 0 5px, #ffd84a 5px 7px);
+
+  --font-hand: 'Patrick Hand', 'Segoe Print', 'Comic Sans MS', cursive;
+  --font-title: 'Cabin Sketch', var(--font-hand);
+  font-family: var(--font-hand);
+  font-size: 17px;
+  line-height: 1.45;
   font-weight: 400;
   color: var(--text-primary);
   background-color: var(--bg-primary);
@@ -83,8 +102,8 @@ body {
 
 /* Focus Styles */
 :focus-visible {
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 2px;
+  outline: 3px dashed var(--accent-primary);
+  outline-offset: 3px;
 }
 
 a {
@@ -97,9 +116,57 @@ textarea {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-/* Every small button is the same pressable block */
+button,
+input,
+textarea {
+  font-family: var(--font-hand);
+  color: var(--text-primary);
+}
+
 button {
-  font-family: var(--font-pixel);
+  cursor: pointer;
+}
+
+/* The drawn box, used by every screen */
+.sk {
+  background-color: var(--bg-secondary);
+  border: 2.5px solid var(--border-strong);
+  border-radius: var(--sketch-radius);
+  box-shadow: var(--sketch-shadow);
+}
+
+/* A button that is on, or that does the main thing: highlighter */
+.sk.is-on,
+.sk[aria-pressed="true"],
+.sk.is-main {
+  background-image: var(--highlight);
+}
+
+.btn {
+  min-height: 46px;
+  min-width: 46px;
+  padding: 0 14px;
+  font-size: 1.2rem;
+  color: var(--text-primary);
+  text-decoration: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+a.btn:hover {
+  color: var(--text-primary);
+}
+
+.btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  translate: 0 -1px;
+}
+
+.btn:active:not(:disabled):not([aria-disabled="true"]) {
+  translate: 1px 2px;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

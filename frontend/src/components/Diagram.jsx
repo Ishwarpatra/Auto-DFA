@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { clampView, describeDfa, layoutDiagram, pickLayout, traced, viewBoxFor } from "../diagramLayout";
 import { PRINT, SCREEN } from "../diagramPalette";
 import RunLayer from "./RunLayer";
+import { sketchCircle } from "../sketch";
 
 const HOME = { zoom: 1, panX: 0, panY: 0 };
 const ZOOM_STEP = 1.2;
@@ -172,7 +173,7 @@ export function Drawing({ dfa, layout, highlight, tracing, prefix = "", palette 
 
   // States come first so that Tab visits them first; no arrow crosses a state.
   return (
-    <g fontFamily="Inter, 'Segoe UI', system-ui, sans-serif">
+    <g fontFamily={palette.font ?? "Inter, 'Segoe UI', system-ui, sans-serif"}>
       {nodes.map(({ id, x, y, r, fontSize }) => {
         const colors = nodeColors(id, dfa, palette);
         const kind = [id === dfa.start_state && "start", dfa.accept_states.includes(id) && "accepting"].filter(Boolean);
@@ -187,6 +188,8 @@ export function Drawing({ dfa, layout, highlight, tracing, prefix = "", palette 
           >
             <circle cx={x} cy={y} r={r} fill={colors.fill} stroke={colors.stroke} strokeWidth="2.5" />
             {dfa.accept_states.includes(id) && <circle cx={x} cy={y} r={r - 5} fill="none" stroke={colors.stroke} strokeWidth="2" />}
+            {/* a path, not a circle: the rings of a state are its circles */}
+            {palette.sketch && <path className="dfa-ghost" transform={`translate(${x} ${y})`} d={sketchCircle(r, id)} stroke={colors.stroke} strokeWidth="1.5" />}
             <text x={x} y={y + fontSize / 3} textAnchor="middle" fontSize={fontSize} fontWeight="800" fill={colors.text}>{id}</text>
           </g>
         );
@@ -215,6 +218,7 @@ export function Drawing({ dfa, layout, highlight, tracing, prefix = "", palette 
             {/* A wide invisible line, so a thin arrow is easy to point at */}
             <path d={edge.d} fill="none" stroke="transparent" strokeWidth="14" />
             <path className="dfa-edge" data-edge={keyOf(edge)} d={edge.d} fill="none" stroke={palette.edge} strokeWidth="2" markerEnd={`url(#${prefix}arrow${on || taken ? "-on" : ""})`} />
+            {palette.sketch && <path className="dfa-ghost" d={edge.d} transform="translate(0.9 1.3)" stroke={palette.edge} strokeWidth="1" />}
           </g>
         );
       })}
