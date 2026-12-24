@@ -37,7 +37,7 @@ from main import DFAGeneratorSystem
 from web import security
 from web.errors import is_development
 from web.limits import BodySizeLimitMiddleware, MAX_REPORTED_ERRORS
-from web.routers import export, generate, health, oracle, reverse, teaching
+from web.routers import export, generate, health, machines, oracle, reverse, teaching
 from web.security import limiter
 
 
@@ -142,9 +142,17 @@ async def root():
             "/health": "Health check (GET)",
             "/generate": "Generate DFA from prompt (POST)",
             "/reverse-engineer": "Reverse engineer DFA from image diagram (POST)",
+            "/reverse-engineer/confirm": "Confirm the arrows read from an image and get the DFA (POST)",
             "/export/json": "Export DFA as JSON file (POST)",
             "/export/dot": "Export DFA as Graphviz DOT file (POST)",
             "/oracle/verify": "Oracle truth verification (POST)",
+            "/machines/nfa/run": "Run an NFA on a word (POST)",
+            "/machines/nfa/to-dfa": "Subset construction, step by step (POST)",
+            "/machines/regex/to-nfa": "Regular expression to NFA, step by step (POST)",
+            "/machines/cfg/run": "Whether a grammar generates a word (POST)",
+            "/machines/cfg/to-pda": "Grammar to pushdown automaton (POST)",
+            "/machines/pda/run": "Run a pushdown automaton on a word (POST)",
+            "/machines/tm/run": "Run a Turing machine on a word (POST)",
             "/teaching/syllabi": "Topics by university (GET)",
             "/teaching/lessons": "Lessons (GET)",
             "/teaching/exercises": "Exercises, without answers (GET)",
@@ -156,6 +164,7 @@ async def root():
 
 
 app.include_router(oracle.router)
+app.include_router(machines.router)
 
 
 if __name__ == "__main__":
