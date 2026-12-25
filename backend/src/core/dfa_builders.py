@@ -3,7 +3,9 @@ DFA builders, one for each kind of atomic condition.
 
 Each returns a plain dict with the fields of the DFA model.
 """
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
+
+from . import counts
 
 
 def build_starts_with_dfa(alphabet: List[str], pattern: str) -> Dict[str, Any]:
@@ -328,6 +330,92 @@ def build_same_ends_dfa(alphabet: List[str]) -> Dict[str, Any]:
             "accept_states": [f"y{i}" for i in range(len(alphabet))], "transitions": transitions}
 
 
+def build_short_palindrome_dfa(alphabet: List[str], n: int) -> Dict[str, Any]:
+    """Palindromes of at most n symbols: a tree of every word, with equal branches shared."""
+    levels = [[""]]
+    for _ in range(n):
+        levels.append([word + c for word in levels[-1] for c in alphabet])
+    # state 0 is the trap; two words share a state when they behave alike from then on
+    rows: List[tuple] = [(False, (0,) * len(alphabet))]
+    known = {rows[0]: 0}
+    state_of: Dict[str, int] = {}
+    for level in reversed(levels):
+        for word in level:
+            row = (word == word[::-1], tuple(state_of.get(word + c, 0) for c in alphabet))
+            if row not in known:
+                known[row] = len(rows)
+                rows.append(row)
+            state_of[word] = known[row]
+    # start first, so that it is q0; the trap comes last
+    order = list(range(len(rows) - 1, -1, -1))
+    name = {state: f"q{i}" for i, state in enumerate(order)}
+    return {"states": [name[s] for s in order], "alphabet": alphabet, "start_state": name[state_of[""]],
+            "accept_states": [name[s] for s in order if rows[s][0]],
+            "transitions": {name[s]: {c: name[rows[s][1][i]] for i, c in enumerate(alphabet)} for s in order}}
+
+
+def build_blocks_dfa(alphabet: List[str], blocks: Sequence[tuple]) -> Dict[str, Any]:
+    """
+    Words repeated in turn, each block (word, low, high or None, step).
+
+    One node for every symbol written out, then the subset construction. The answer
+    has a trap state and is not minimized.
+    """
+    arrows: List[Dict[str, int]] = [{}]
+    skips: List[List[int]] = [[]]
+
+    def node() -> int:
+        arrows.append({})
+        skips.append([])
+        return len(arrows) - 1
+
+    def spell(at: int, word: str, copies: int) -> int:
+        for symbol in word * copies:
+            arrows[at][symbol] = node()
+            at = arrows[at][symbol]
+        return at
+
+    at = 0
+    for word, low, high, step in blocks:
+        end = node()
+        if high is None:
+            hub = spell(at, word, low)
+            skips[hub].append(end)
+            skips[spell(hub, word, step)].append(hub)
+        else:
+            for copies in range(high + 1):
+                if copies >= low and (copies - low) % step == 0:
+                    skips[at].append(end)
+                if copies < high:
+                    at = spell(at, word, 1)
+        at = end
+
+    def closed(nodes) -> frozenset:
+        found, waiting = set(nodes), list(nodes)
+        while waiting:
+            for following in skips[waiting.pop()]:
+                if following not in found:
+                    found.add(following)
+                    waiting.append(following)
+        return frozenset(found)
+
+    sets = [closed([0])]
+    index = {sets[0]: 0}
+    transitions: Dict[str, Dict[str, str]] = {}
+    for i, current in enumerate(sets):  # grows while it is walked
+        row = {}
+        for symbol in alphabet:
+            following = closed([arrows[n][symbol] for n in current if symbol in arrows[n]])
+            if following not in index:
+                index[following] = len(sets)
+                sets.append(following)
+            row[symbol] = f"q{index[following]}"
+        transitions[f"q{i}"] = row
+    return {"states": list(transitions), "alphabet": alphabet, "start_state": "q0",
+            "accept_states": [f"q{i}" for i, nodes in enumerate(sets) if at in nodes],
+            "transitions": transitions}
+
+
 def build_value_mod_dfa(alphabet: List[str], k: int, r: int) -> Dict[str, Any]:
     """Strings whose value as a number leaves remainder r when divided by k."""
     return {**build_divisible_by_dfa(alphabet, k), "accept_states": [f"r{r}"]}
@@ -460,4 +548,52 @@ def build_count_difference_dfa(alphabet: List[str], first: str, second: str, k: 
 
 def build_digit_sum_dfa(alphabet: List[str], k: int, r: int) -> Dict[str, Any]:
     """The sum of the digits leaves remainder r when divided by k."""
-    return _explore(alphabet, 0, lambda total, c: (total + alphabet.index(c)) % k, lambda total: total == r)
+    return _explore(alphabet, 0, lambda total, c: (total + int(c, 16)) % k, lambda total: total == r)
+
+
+def build_count_compare_dfa(alphabet: List[str], comparison: counts.Comparison) -> Dict[str, Any]:
+    """The remainders of two weighted counts, or of one and a number. State: (left, right) so far."""
+    left, right = comparison.left, comparison.right
+    add_left = dict(left.weights)
+    add_right = dict(right.weights) if right else {}
+
+    def step(state, c):
+        grown = (state[0] + add_left.get(c, 0)) % left.modulus
+        return grown, (state[1] + add_right.get(c, 0)) % right.modulus if right else state[1]
+
+    return _explore(alphabet, (0, 0 if right else comparison.number), step,
+                    lambda state: counts.holds(comparison, state[0], state[1]))
+
+
+def build_same_affixes_dfa(alphabet: List[str], k: int, least: int) -> Dict[str, Any]:
+    """
+    The first k symbols are the last k, in a string of at least `least` symbols (never less than k).
+    State: (the first k so far, the latest k, the length as far as it matters).
+    """
+    def step(state, c):
+        head, tail, length = state
+        return head if len(head) == k else head + c, (tail + c)[-k:], min(least, length + 1)
+
+    return _explore(alphabet, ("", "", 0), step, lambda state: state[2] == least and state[0] == state[1])
+
+
+def build_occurs_within_dfa(alphabet: List[str], pattern: str, before: int, after: int) -> Dict[str, Any]:
+    """
+    Some occurrence of the pattern has at least `before` symbols in front of it and at most `after`
+    behind it. State: (symbols read, as far as it matters; the ending that may grow into the
+    pattern; symbols since the last occurrence far enough in, or -1 if it is too far back).
+    """
+    size = len(pattern)
+
+    def step(state, c):
+        read, ending, since = state
+        read = min(before + size, read + 1)
+        text = ending + c
+        if text.endswith(pattern) and read == before + size:
+            since = 0
+        elif since >= 0:
+            since = since + 1 if since < after else -1
+        ending = next((text[-n:] for n in range(min(len(text), size - 1), 0, -1) if text.endswith(pattern[:n])), "")
+        return read, ending, since
+
+    return _explore(alphabet, (0, "", -1), step, lambda state: state[2] >= 0)

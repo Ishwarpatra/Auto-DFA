@@ -188,7 +188,11 @@ def test_a_second_clause_with_words_left_out(name):
     for joiner in JOINERS:
         for follow, readings in bare_shapes(joiner).items():
             second = readings.get(name)
-            cases.append((f"{text} {joiner} {follow}", second and join(joiner, first, second)))
+            expected = second and join(joiner, first, second)
+            # "do not contain 00 or 11" is read as neither one, as exam English means it
+            if name == "not_contains" and joiner == "or" and follow.isdigit():
+                expected = lambda s, p=follow: "00" not in s and p not in s
+            cases.append((f"{text} {joiner} {follow}", expected))
         for pattern in ("11", "01"):
             # "with X" repeats "starts"/"ends", and means "contains" after "contains"
             second = {"contains": lambda s, p=pattern: p in s}

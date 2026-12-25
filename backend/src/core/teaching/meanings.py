@@ -8,6 +8,7 @@ true in each DFA state.
 """
 from typing import Any, Callable, Dict, Hashable, Iterable, List, NamedTuple, Optional, Tuple
 
+from .. import blocks, counts
 from ..models import LogicSpec
 from ..validator import DeterministicValidator
 
@@ -256,6 +257,67 @@ def _product(wanted_even: bool) -> Tracker:
                    ("Whether an even digit has been read.",))
 
 
+def _short_palindrome(n: int) -> Tracker:
+    """state: the word so far, or None once it is over the limit."""
+    def step(state, symbol):
+        return None if state is None or len(state) == n else state + symbol
+
+    def fact(state):
+        if state is None:
+            return f"More than {_count(n, None)} read."
+        return f'"{state}" has been read.' if state else "Nothing has been read."
+
+    def reason(before, symbol, after):
+        if after is None:
+            return f"The string is now longer than {_count(n, None)}, so no continuation can be accepted."
+        return f'The string read is now "{after}".'
+
+    return Tracker("", step, lambda s: s is not None and s == s[::-1], lambda s: (fact(s),), reason,
+                   (f"The symbols read so far, while there are no more than {n}.",))
+
+
+def _blocks(parts: List[blocks.Block]) -> Tracker:
+    """state: every place in the blocks that the string read so far can be at."""
+    shape = ", then ".join(blocks.phrase(block) for block in parts)
+
+    def read(i: int, copies: int, part: int) -> str:
+        block = parts[i]
+        if block.low == block.high == 1:
+            return f'"{block.word[:part]}" of "{block.word}" read' if part else f'"{block.word}" is next'
+        if block.high is None and copies >= block.low:
+            if block.step == 1:
+                count = f"at least {copies}" if copies else "any number"
+            elif block.low >= block.step:
+                count = f"{copies} plus a multiple of {block.step}"
+            else:
+                count = f"an {'odd' if copies % 2 else 'even'} number"
+        else:
+            count = str(copies) if copies else "none"
+        partly = f' and "{block.word[:part]}" of the next' if part else ""
+        return f"in the block of {blocks.phrase(block)}, {count} read so far{partly}"
+
+    def fact(state):
+        # every sentence names its shape, so that two alternatives can be told apart
+        if not state:
+            return f"This can no longer be {shape}."
+        # a block read to its limit has been left behind
+        places = "; or ".join(read(i, copies, part) for i, copies, part in sorted(state)
+                             if i < len(parts) and (parts[i].high is None or copies < parts[i].high))
+        whole = f"This is {shape}." if blocks.accepts(parts, state) else f"This can still become {shape}:"
+        if not places:
+            return whole
+        return f"{whole} It can go on: {places}." if blocks.accepts(parts, state) else f"{whole} {places}."
+
+    def reason(before, symbol, after):
+        if not after:
+            return f'No part of the pattern can take "{symbol}" here.' if before else None
+        return f'"{symbol}" keeps the string within the pattern.'
+
+    return Tracker(blocks.start(parts), lambda s, c: blocks.step(parts, s, c), lambda s: blocks.accepts(parts, s),
+                   lambda s: (fact(s),), reason,
+                   ("Which part of the pattern the string is in, and how much of that part has been read.",))
+
+
 def _same_ends() -> Tracker:
     """state: nothing read yet, or the first symbol and the latest one."""
     def step(state, symbol):
@@ -441,7 +503,7 @@ def _count_difference(first: str, second: str, k: int) -> Tracker:
 
 
 def _digit_sum(alphabet: List[str], k: int, r: int) -> Tracker:
-    digit = DeterministicValidator._radix(alphabet)[1]
+    digit = DeterministicValidator._digits(alphabet)
 
     def step(state, symbol):
         return (state + digit[symbol]) % k
@@ -454,6 +516,93 @@ def _digit_sum(alphabet: List[str], k: int, r: int) -> Tracker:
 
     return Tracker(0, step, lambda s: s == r, lambda s: (fact(s),), reason,
                    (f"The sum of the digits, modulo {k}.",))
+
+
+def _same_affixes(k: int, least: int) -> Tracker:
+    """state: (the first k symbols so far, the latest k, the length up to least)."""
+    def step(state, symbol):
+        head, tail, length = state
+        return head if len(head) == k else head + symbol, (tail + symbol)[-k:], min(least, length + 1)
+
+    def fact(state):
+        head, tail, length = state
+        if len(head) < k:
+            return f'"{head}" has been read.' if head else "Nothing has been read."
+        same = "which is the same" if head == tail else "which differs"
+        short = f" Only {_count(length, None)} read." if length < least else ""
+        first = f"first symbol is" if k == 1 else f"first {k} symbols are"
+        last = "last is" if k == 1 else f"last {k} are"
+        return f'The {first} "{head}" and the {last} "{tail}", {same}.{short}'
+
+    def reason(before, symbol, after):
+        if len(before[0]) < k:
+            return f'"{symbol}" is one of the first {k} symbols.'
+        return f'The last {k} symbols are now "{after[1]}".'
+
+    return Tracker(("", "", 0), step, lambda s: s[2] >= least and s[0] == s[1], lambda s: (fact(s),), reason,
+                   (f"The first {k} symbols, and the last {k} read.",))
+
+
+def _occurs_within(pattern: str, before: int, after: int) -> Tracker:
+    """state: (symbols read up to before + len, the ending that may grow, symbols since a usable occurrence)."""
+    size, shown = len(pattern), show(pattern)
+
+    def step(state, symbol):
+        read, ending, since = state
+        read = min(before + size, read + 1)
+        text = ending + symbol
+        if text.endswith(pattern) and read == before + size:
+            since = 0
+        elif since is not None:
+            since = since + 1 if since < after else None
+        grown = next((text[-n:] for n in range(min(len(text), size - 1), 0, -1) if text.endswith(pattern[:n])), "")
+        return read, grown, since
+
+    def fact(state):
+        read, ending, since = state
+        if since is not None:
+            found = (f"A {shown} with at least {_count(before, None)} before it ended "
+                     f"{_count(since, None)} ago; at most {after} may follow it.")
+        else:
+            found = f"No {shown} with at least {_count(before, None)} before it and few enough after it."
+        length = f" Only {_count(read, None)} read." if read < before + size else ""
+        tail = f" The string read ends with {show(ending)}." if ending else ""
+        return found + length + tail
+
+    def reason(prior, symbol, state):
+        if state[2] == 0:
+            return f"This completes a {shown} far enough from the start."
+        return f'"{symbol}" moves every earlier occurrence one place further back.'
+
+    return Tracker((0, "", None), step, lambda s: s[2] is not None, lambda s: (fact(s),), reason,
+                   (f"Where the last usable {shown} ended, and how much of the next one has been read.",))
+
+
+def _compare(comparison: counts.Comparison) -> Tracker:
+    """state: the remainder of each side so far."""
+    sides = [side for side in (comparison.left, comparison.right) if side]
+    weights = [dict(side.weights) for side in sides]
+
+    def step(state, symbol):
+        return tuple((state[i] + weights[i].get(symbol, 0)) % side.modulus for i, side in enumerate(sides))
+
+    def accepts(state):
+        return counts.holds(comparison, state[0], state[1] if comparison.right else comparison.number)
+
+    def fact(value, side):
+        if side.modulus == 2:
+            return f"The {counts.expression(side)} read is {'odd' if value else 'even'}."
+        return f"The {counts.expression(side)} read leaves remainder {value} when divided by {side.modulus}."
+
+    def reason(before, symbol, after):
+        if after == before:
+            return f'"{symbol}" does not change what has to be remembered.'
+        return f'Reading "{symbol}" changes a remainder.'
+
+    remember = tuple(f"The remainder of the {counts.expression(side)} read when divided by {side.modulus}."
+                     for side in sides)
+    return Tracker((0,) * len(sides), step, accepts, lambda s: tuple(fact(v, side) for v, side in zip(s, sides)),
+                   reason, remember)
 
 
 def _combined(kind: str, parts: List[Tracker]) -> Tracker:
@@ -520,6 +669,18 @@ def tracker_for(spec: LogicSpec, alphabet: List[str]) -> Tracker:
         return _value(alphabet, 2, True)
     if kind == "SAME_ENDS":
         return _same_ends()
+    if kind == "SHORT_PALINDROME":
+        return _short_palindrome(int(target))
+    if kind == "BLOCKS":
+        return _blocks(blocks.decode(target))
+    if kind == "COUNT_COMPARE":
+        return _compare(counts.decode(target))
+    if kind == "SAME_AFFIXES":
+        k, least = (int(part) for part in target.split(":"))
+        return _same_affixes(k, least)
+    if kind == "OCCURS_WITHIN":
+        pattern, before, after = target.split(":")
+        return _occurs_within(pattern, int(before), int(after))
     if kind == "FOLLOWED_BY":
         first, then = target.split(":")
         return _followed_by(first, then)
@@ -562,7 +723,7 @@ def _condition(spec: LogicSpec) -> str:
         inner = _condition(spec.children[0])
         # "are, read as binary numbers, at least 6" takes its "not" after the verb
         # only for a single condition: "not (A and B)" is not "not A, and B"
-        single = inner.startswith("are, ") and not spec.children[0].children
+        single = inner.startswith(("are, ", "are palindromes", "are made of", "are exactly")) and not spec.children[0].children
         return f"are not{inner[3:]}" if single else f"do not ({inner})"
     words: Dict[str, str] = {
         "STARTS_WITH": "start with", "NOT_STARTS_WITH": "do not start with",
@@ -600,6 +761,24 @@ def _condition(spec: LogicSpec) -> str:
         return f"{verb}, read as {named} numbers, divisible by {k}"
     if kind == "SAME_ENDS":
         return "start and end with the same symbol"
+    if kind == "COUNT_COMPARE":
+        return "have " + counts.phrase(counts.decode(target))
+    if kind == "SAME_AFFIXES":
+        k, least = (int(part) for part in target.split(":"))
+        same = "start and end with the same symbol" if k == 1 else f"start with the same {k} symbols they end with"
+        return same if least == k else f"{same} and have length at least {least}"
+    if kind == "OCCURS_WITHIN":
+        pattern, before, after = target.split(":")
+        return (f"contain {show(pattern)} with at least {_count(int(before), None)} before it "
+                f"and at most {_count(int(after), None)} after it")
+    if kind == "BLOCKS":
+        parts_in_order = blocks.decode(target)
+        only = parts_in_order[0]
+        if len(parts_in_order) == 1 and only.low == only.high == only.step == 1:
+            return f"are exactly {show(only.word)}"
+        return "are made of " + ", then ".join(blocks.phrase(b) for b in blocks.decode(target))
+    if kind == "SHORT_PALINDROME":
+        return f"are palindromes of at most {_count(int(target), None)}"
     if kind == "FOLLOWED_BY":
         first, then = target.split(":")
         return f"have every {show(first)} immediately followed by {show(then)}"
@@ -639,5 +818,7 @@ def _condition(spec: LogicSpec) -> str:
 def describe(spec: LogicSpec) -> str:
     """The language of a spec as one sentence."""
     symbols = sorted(spec.alphabet)
+    if spec.logic_type == "NOT" and (spec.children[0].logic_type, spec.children[0].target) == ("MIN_LENGTH", "0"):
+        return f"The empty language over {{{', '.join(symbols)}}}: no string is accepted."
     strings = "Strings of 0s and 1s" if symbols == ["0", "1"] else f"Strings over {{{', '.join(symbols)}}}"
     return f"{strings} that {_condition(spec)}."

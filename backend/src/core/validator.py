@@ -1,7 +1,9 @@
 import logging
+import re
 from collections import deque
 from typing import Tuple, List, Dict
 
+from . import blocks, counts
 from .models import DFA, LogicSpec
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,13 @@ class DeterministicValidator:
         if all(sym.isdigit() and len(sym) == 1 for sym in alphabet):
             return 10, {c: int(c) for c in alphabet}
         raise ValueError("unsupported alphabet for numeric interpretation")
+
+    @staticmethod
+    def _digits(alphabet: List[str]) -> Dict[str, int]:
+        """What each symbol adds to a digit sum. Any digits will do: a sum needs no base."""
+        if all(len(c) == 1 and c in "0123456789" for c in alphabet) or set(alphabet) == set("0123456789abcdef"):
+            return {c: int(c, 16) for c in alphabet}
+        raise ValueError("A sum of digits needs an alphabet of digits.")
 
     def _reference(self, spec: LogicSpec, alphabet: List[str]):
         """
@@ -226,11 +235,41 @@ class DeterministicValidator:
             return ((0, 0), lambda s, c: ((s[0] + (c == first)) % k, (s[1] + (c == second)) % k),
                     lambda s: s[0] == s[1])
 
+        if lt == "SAME_AFFIXES":
+            k, least = (int(x) for x in t.split(":"))
+            if not 1 <= k <= least:
+                raise ValueError("invalid number of symbols")
+            return (("", "", 0), lambda s, c: ((s[0] + c)[:k], (s[1] + c)[-k:], min(least, s[2] + 1)),
+                    lambda s: s[2] >= least and s[0] == s[1])
+
+        if lt == "OCCURS_WITHIN":
+            pattern, low, high = t.split(":")
+            size, before, after = len(pattern), int(low), int(high)
+
+            def step(state, c):
+                count, window, since = state
+                count, window = min(before + size, count + 1), (window + c)[-size:]
+                if window == pattern and count >= before + size:
+                    return count, window, 0
+                return count, window, None if since is None or since >= after else since + 1
+            return (0, "", None), step, lambda s: s[2] is not None
+
+        if lt == "COUNT_COMPARE":
+            comparison = counts.decode(t)
+            right = comparison.right
+            compare = counts.OPERATORS[comparison.op]
+            weights = [dict(comparison.left.weights), dict(right.weights) if right else {}]
+            moduli = [comparison.left.modulus, right.modulus if right else 1]
+
+            def step(state, c):
+                return tuple((state[i] + weights[i].get(c, 0)) % moduli[i] for i in (0, 1))
+            return (0, 0), step, lambda s: compare(s[0], s[1] if right else comparison.number)
+
         if lt == "SUM_MOD":
             r, k = (int(x) for x in t.split(":"))
             if not 0 <= r < k:
                 raise ValueError("invalid remainder condition")
-            base, digit = self._radix(alphabet)
+            digit = self._digits(alphabet)
             # a digit that is a multiple of k adds nothing, so it need not be counted
             symbols = sorted(d for d in digit if digit[d] % k)
             # state: how often each digit was read, modulo k. With more than two digits that
@@ -241,6 +280,17 @@ class DeterministicValidator:
                     else (lambda s, c: (s + digit[c]) % k),
                     (lambda s: sum(n * digit[d] for n, d in zip(s, symbols)) % k == r) if few
                     else (lambda s: s == r))
+
+        if lt == "BLOCKS":
+            parts = blocks.decode(t)
+            return (blocks.start(parts), lambda s, c: blocks.step(parts, s, c),
+                    lambda s: blocks.accepts(parts, s))
+
+        if lt == "SHORT_PALINDROME":
+            n = int(t)
+            # state: the word so far, or None once it is over the limit
+            return ("", lambda s, c: None if s is None or len(s) == n else s + c,
+                    lambda s: s is not None and s == s[::-1])
 
         if lt == "SAME_ENDS":
             # state: the first symbol, and whether the last one read matches it
@@ -400,12 +450,33 @@ class DeterministicValidator:
         elif lt == "COUNT_DIFF_MOD":
             first, second, k_text = t.split(":")
             result = (s.count(first) - s.count(second)) % int(k_text) == 0
+        elif lt == "SAME_AFFIXES":
+            k, least = (int(x) for x in t.split(":"))
+            result = len(s) >= least and s[:k] == s[len(s) - k:]
+        elif lt == "OCCURS_WITHIN":
+            pattern, low, high = t.split(":")
+            result = any(s.startswith(pattern, i) and i >= int(low) and len(s) - i - len(pattern) <= int(high)
+                         for i in range(len(s)))
+        elif lt == "COUNT_COMPARE":
+            comparison = counts.decode(t)
+            tally = {symbol: s.count(symbol) for symbol in spec.alphabet}
+            other = comparison.right.value(tally) if comparison.right else comparison.number
+            result = counts.holds(comparison, comparison.left.value(tally), other)
         elif lt == "SUM_MOD":
             r, k = (int(x) for x in t.split(":"))
-            digit = self._radix(spec.alphabet)[1]
+            digit = self._digits(spec.alphabet)
             result = sum(digit[ch] for ch in s) % k == r
         elif lt == "SAME_ENDS":
             result = bool(s) and s[0] == s[-1]
+        elif lt == "BLOCKS":
+            # Python's own matcher, so this does not share the stepping above
+            pattern = "".join(
+                f"(?:{b.word}){{{b.low}}}(?:(?:{b.word}){{{b.step}}})"
+                + ("*" if b.high is None else f"{{0,{(b.high - b.low) // b.step}}}")
+                for b in blocks.decode(t))
+            result = re.fullmatch(pattern, s) is not None
+        elif lt == "SHORT_PALINDROME":
+            result = len(s) <= int(t) and all(s[i] == s[-1 - i] for i in range(len(s) // 2))
         elif lt == "VALUE_MOD":
             r, k = (int(x) for x in t.split(":"))
             base, digit = self._radix(spec.alphabet)

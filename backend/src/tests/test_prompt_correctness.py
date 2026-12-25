@@ -140,7 +140,7 @@ REFUSED = [
     # B01
     "strings of length 1000000", "divisible by 200000", "at least 99999999999999999999 ones",
     # ambiguous
-    "does not contain 00 or 11", "strings that don't start with a and contain b", "no 'a' and 'b'",
+    "does not start with 00 or 11", "strings that don't start with a and contain b", "no 'a' and 'b'",
     "starts with 0 and ends with 1 or has length 3", "contains two 1s",
     "exactly 5", "not without 1", "starts with 0 and 1", "contains zero or one 1s",
     # words that would otherwise be dropped
