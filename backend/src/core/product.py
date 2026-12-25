@@ -60,9 +60,10 @@ class ProductConstructionEngine:
             # A reject state that only leads to itself is the "dead" sink
             is_dead = rep not in accept_set and all(block[dfa.transitions[rep][c]] == i for c in dfa.alphabet)
             name = "dead" if is_dead and count > 1 else f"s{i}"
-            # Preserve the original start state name if it looks like q0
+            # Preserve the original start state name if it looks like q0. A combined
+            # machine starts in a pair such as "q0|q0", which is called q0 as well.
             if dfa.start_state in p and dfa.start_state.startswith("q"):
-                name = dfa.start_state
+                name = "q0" if "|" in dfa.start_state else dfa.start_state
             names.append(name)
 
         new_transitions = {

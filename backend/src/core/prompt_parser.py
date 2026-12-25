@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from . import blocks, counts
+from . import blocks, counts, textbook
 from .limits import (
     MAX_ALPHABET, MAX_CONDITIONS, MAX_NUMBER, MAX_PATTERN_LENGTH, MAX_PRODUCT_CELLS, MAX_PROMPT_LENGTH,
     PromptError, check_spec,
@@ -372,6 +372,7 @@ class Atom:
     unit: Optional[str] = None     # "the same letter", "the same symbol"
     decimal_value: bool = False    # "decimal" described the number, no base was given
     noun: str = ""                 # "substring", "letter" ... written before the pattern
+    of_numbers: bool = False       # the strings were called numbers
     article: bool = False          # a bare object written as "a 11"
     loose_run: bool = False        # "consecutive 'ab'" without saying how many times
     # How the clause was worded. A later clause may only leave out what this settles.
@@ -905,6 +906,7 @@ class _Clause:
                     self._number_base(atom, base, noun)
                 else:
                     atom.base = atom.base or base
+                atom.of_numbers = noun.startswith(("number", "integer"))
                 if atom.kind in ("STARTS", "ENDS"):
                     atom.prep = bool(re.match(_VERB_WITH, text, re.I))
                 own_subject = noun or re.search(r"\b(?:that|which|it|they|where|whose)\b", subject[0], re.I)
@@ -1360,8 +1362,12 @@ def _has_a_string(spec: LogicSpec) -> bool:
 
 
 def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
+    named = {c for a in atoms for c in a.pattern + a.then}
+    lettered = bool(named) and named <= {"a", "b"} and not any(a.of_numbers for a in atoms)
     for atom in atoms:
-        if atom.base:
+        if atom.base and atom.base.lower() == "binary" and lettered:
+            declared.append(["a", "b"])
+        elif atom.base:
             declared.append(list(NAMED_ALPHABETS[atom.base.lower()]))
     used = list(dict.fromkeys(c for a in atoms for c in a.pattern + a.then))
 
@@ -1536,7 +1542,7 @@ def _neither(body: str) -> str:
     Only with a verb on both sides and nothing else in the request.
     """
     found = re.fullmatch(
-        r"(?P<head>(?:(?:all|the) )?(?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?(?:(?:strings?|words?) )?)"
+        r"(?P<head>(?:(?:all|the) )*(?:(?:binary|ternary|octal|decimal|hexadecimal|hex) )?(?:(?:strings?|words?) )?)"
         r"(?:(?:that|which) )?neither (?P<first>.+?) nor (?P<second>.+)", body, re.I)
     if not found:
         return body
@@ -1687,7 +1693,8 @@ def _say_in_full(body: str) -> str:
     body = _sub(r"\b(length (?:is )?(?:divisible by \d+|mod~ \d+ is \d+)) (or|and) (?=mod~ \d+ is \d+$)",
                 r"\1 \2 length ", body)
     # "strings of length at least 4 with second symbol is b and ..."
-    body = _sub(rf"^((?:strings?|words?) of length (?:(?:at least|at most|exactly) )?\d+) "
+    body = _sub(rf"^((?:(?:all|the) )*(?:{_A_BASE} )?(?:strings?|words?) of length "
+                rf"(?:(?:at least|at most|exactly) )?\d+) "
                 rf"(?=with (?:{'|'.join(_PLACES)}) )", r"\1 and ", body)
     # "with an odd number of a that start with b"
     return _sub(r"^((?:(?:all|the) )?(?:(?:binary )?(?:strings?|words?) )?with (?:an? )?(?:even|odd) number of "
@@ -1749,12 +1756,15 @@ def _body(text: str) -> str:
 _STRINGS = (r"(?:(?:all|the) )?(?:(?P<base>binary) )?(?:(?:strings?|words?) )?"
             r"(?:(?:where|in which|in that|such that) )?")
 _ALTERNATE = rf"{_STRINGS}(?:the )?(?P<x>{_ONE})(?:'?s)? and (?:the )?(?P<y>{_ONE})(?:'?s)? alternate"
+_ALTERNATING = (rf"(?:(?:an?|the) )?(?:(?P<base>binary) )?(?:alternate|alternating) sequences? of "
+                rf"(?:the )?(?P<x>{_ONE})(?:'?s)? and (?:the )?(?P<y>{_ONE})(?:'?s)?")
 _NEIGHBOURS = (rf"{_STRINGS}(?:every|each) (?P<x>{_ONE}) has (?:an? )?(?P<y>{_ONE}) (?:just|immediately|directly) "
                rf"(?:(?P<side>before|after|before and after) it)"
                rf"(?: and (?:an? )?(?P<z>{_ONE}) (?:just|immediately|directly) after it)?")
-_LENGTH_SUM = (r"(?:(?:all|the) )?(?:strings?|words?) whose length is (?:of the form )?"
+_LENGTH_SUM = (r"(?:(?:all|the) )?(?:strings?|words?) (?:whose length is|of length) (?:of the form )?"
                r"(?P<p>\d+) ?\*? ?(?P<i>[ijkmn]) ?\+ ?(?P<q>\d+) ?\*? ?(?P<j>[ijkmn])"
-               r"(?:,? (?:where|for) [ijkmn](?: ?, ?| and )[ijkmn] (?:are |is )?at least 0)?")
+               r"(?:,? (?:where|for) (?:any )?(?:non-?negative )?(?:values (?:of )?)?[ijkmn](?: ?, ?| and )[ijkmn]"
+               r"(?: (?:are |is )?(?:at least 0|non-?negative))?)?")
 
 
 _PIECE = r"(?:\u00a7\d+\u00a7|[0-9]+|[abc]+)"
@@ -1785,13 +1795,27 @@ def _whole_sentence(body: str, quoted: List[str], declared: List[List[str]]) -> 
     def node(alphabet, logic_type, target=None, children=None):
         return LogicSpec(logic_type=logic_type, target=target, alphabet=list(alphabet), children=children or [])
 
-    found = re.fullmatch(_ALTERNATE, body, re.I)
+    found = re.fullmatch(_ALTERNATE, body, re.I) or re.fullmatch(_ALTERNATING, body, re.I)
     if found:
         x, y = reader.symbol(found["x"]), reader.symbol(found["y"])
         alphabet = _alphabet([Atom("CONTAINS", pattern=x + y, base=found["base"])], declared)
         if x == y or set(alphabet) != {x, y}:
             _fail("\"Alternate\" is read for two symbols that make up the whole alphabet.")
         return node(alphabet, "AND", children=[node(alphabet, "NOT_CONTAINS", c * 2) for c in (x, y)])
+
+    found = re.fullmatch(textbook.FIRST_ALIKE_LAST_UNLIKE, body, re.I)
+    if found:
+        k = reader.number(found["k"])
+        if not 2 <= k <= MAX_PATTERN_LENGTH:
+            _fail("Compare at least the first two symbols with the last one.")
+        alphabet = _alphabet([Atom("LENGTH", base=found["base"])], declared)
+        # the first k are alike, so "unlike them" means unlike the first symbol
+        alike = node(alphabet, "OR", children=[node(alphabet, "STARTS_WITH", c * k) for c in alphabet])
+        unlike = node(alphabet, "AND", children=[alike, _spec(Atom("SAME_ENDS", negated=True), alphabet)])
+        least = int(found["least"] or 0)
+        if least <= k + 1:  # the two parts already force that many symbols
+            return unlike
+        return node(alphabet, "AND", children=[node(alphabet, "MIN_LENGTH", str(least)), unlike])
 
     found = re.fullmatch(_NEIGHBOURS, body, re.I)
     if found:
@@ -1896,7 +1920,8 @@ def parse_prompt(prompt: str) -> LogicSpec:
     text = _tidy(_expand_contractions(prompt))
     text = re.sub(r"[\s.!?]+$", "", text)
     text, quoted = _hide_quotes(text)
-    text, declared = _take_alphabets(text, quoted)
+    text, declared = _take_alphabets(textbook.before_alphabets(text), quoted)
+    text = textbook.plain(text, bool(declared))
     shaped = _shaped(text, quoted, declared)
     if shaped is not None:
         return shaped

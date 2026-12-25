@@ -96,8 +96,9 @@
 .prompt-textarea {
   flex: 1 1 220px;
   min-width: 0;
-  height: 48px;
+  height: 48px;               /* PromptPanel sets it to what the sentence needs */
   min-height: 48px;
+  max-height: 9.5rem;         /* about five lines, then it scrolls */
   padding: 8px 0;
   border: 0;
   background: transparent;

@@ -13,7 +13,7 @@ from core.validator import DeterministicValidator
 
 SOURCE = Path(__file__).resolve().parents[3] / "frontend" / "src"
 TEXT = (SOURCE / "examples.js").read_text(encoding="utf-8")
-PROMPTS = [prompt for listed in re.findall(r"prompts: \[(.*?)\]", TEXT) for prompt in re.findall(r'"([^"]+)"', listed)]
+PROMPTS = [prompt for listed in re.findall(r"prompts: \[(.*?)\]", TEXT, re.S) for prompt in re.findall(r'"([^"]+)"', listed)]
 REFUSED = [(json.loads(f'"{sentence}"'), json.loads(f'"{reason}"'))
            for sentence, reason in re.findall(r'sentence: "((?:[^"\\]|\\.)*)", reason: "((?:[^"\\]|\\.)*)"', TEXT)]
 

@@ -1,10 +1,26 @@
 // The sentence line: the description of the DFA, the generate button and the examples.
+import { useEffect, useRef } from "react";
 import { EXAMPLE_GROUPS } from "../examples";
 import { isSubmitShortcut } from "../shortcuts";
 
-const SHOWN = ["contains '01'", "even number of 1s", "divisible by 3"];
+const SHOWN = ["contains '01'", "even number of 1s", "divisible by 3", "binary strings where 0 and 1 alternate"];
 
 export default function PromptPanel({ prompt, loading, onPromptChange, onGenerate }) {
+  const box = useRef(null);
+
+  // One line until the sentence needs more, so that none of it is hidden. The
+  // lines also move when the box gets narrower or the hand-written font arrives.
+  useEffect(() => {
+    const fit = () => {
+      box.current.style.height = "auto";
+      box.current.style.height = `${box.current.scrollHeight}px`;
+    };
+    fit();
+    document.fonts.ready.then(() => box.current && fit());
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [prompt]);
+
   const handleKeyPress = (e) => {
     if (isSubmitShortcut(e, loading)) {
       onGenerate();
@@ -22,6 +38,7 @@ export default function PromptPanel({ prompt, loading, onPromptChange, onGenerat
         <div className="prompt-field sk">
           <label className="section-label" htmlFor="dfa-prompt">Describe a language</label>
           <textarea
+            ref={box}
             id="dfa-prompt"
             className="prompt-textarea"
             rows={1}
