@@ -116,7 +116,7 @@ NO_SINGLE_READING = [
     "strings with exactly two consecutive 0s",
     "any string except 11",
     "strings that end the way they begin",
-    "does not contain 101 or 010",
+    "does not end with 101 or 010",
     "strings that do not start with 01 or end with 10",
     "strings with more 1s than 0s",
     # a "not" in front of a rule about order

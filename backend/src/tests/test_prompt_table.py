@@ -271,13 +271,12 @@ def test_wording(architect, prompt, alphabet, predicate):
     "strings that do not contain 11 as a subsequence",
     "contains subsequence 01",
     "every 1 is preceded by 0",
-    "0s and 1s alternate",
     "starts with 1 followed by any number of 0s",
     "strings of 0s followed by 1s",
     "at least two different symbols",
     "strings that start and do not end with the same symbol",
     "strings not including both 00 and 11",
-    "strings that do not include either 00 or 11",
+    "strings that do not start with either 00 or 11",
 ])
 def test_request_that_cannot_be_answered_is_refused(prompt):
     with pytest.raises(PromptError) as error:

@@ -4,6 +4,7 @@ Size limits, checked before any state is built.
 A request over a limit raises PromptError (a ValueError) with a message that can
 be shown to the user as it is.
 """
+from . import blocks, counts
 
 MAX_PROMPT_LENGTH = 500
 MAX_NUMBER = 100          # lengths, counts, divisors and moduli
@@ -13,6 +14,10 @@ MAX_PLACE_FROM_END = 8
 # the same ceiling as for a product of conditions
 MAX_OCCURRENCE_STATES = 2000
 MAX_ALPHABET = 36
+# every word up to the length limit is looked at to build palindromes
+MAX_PALINDROME_WORDS = 5000
+# symbols written out for blocks in order, one builder node each
+MAX_BLOCK_SYMBOLS = 250
 MAX_CONDITIONS = 8
 # Combined conditions: estimated states times alphabet size. Minimizing and
 # verifying cost grows with this product; the limit keeps a request to about a second.
@@ -35,6 +40,68 @@ def _number(text, lowest: int = 0) -> int:
     return value
 
 
+def _check_palindrome(length: int, symbols: int) -> None:
+    if sum(symbols ** n for n in range(length + 1)) > MAX_PALINDROME_WORDS:
+        raise PromptError(f"Palindromes of length {length} over {symbols} symbols are too long to build. "
+                          "Use a shorter length.")
+
+
+def _check_blocks(target: str, alphabet) -> None:
+    try:
+        read = blocks.decode(target)
+    except ValueError:
+        raise PromptError("These blocks are incomplete.") from None
+    if len(read) > blocks.MAX_BLOCKS:
+        raise PromptError(f"At most {blocks.MAX_BLOCKS} blocks in order are supported.")
+    for block in read:
+        if len(block.word) > MAX_PATTERN_LENGTH:
+            raise PromptError(f"Patterns longer than {MAX_PATTERN_LENGTH} symbols are not supported.")
+        for number in (block.low, block.high or 0, block.step):
+            _number(number)
+        if any(symbol not in alphabet for symbol in block.word):
+            raise PromptError("A block uses a symbol that is not in the alphabet.")
+    if blocks.expanded_length(read) > MAX_BLOCK_SYMBOLS:
+        raise PromptError("These blocks are too long to build. Use smaller numbers.")
+
+
+def _check_comparison(target: str, alphabet) -> None:
+    try:
+        read = counts.decode(target)
+    except (ValueError, IndexError):
+        raise PromptError("This comparison of counts is incomplete.") from None
+    sides = [side for side in (read.left, read.right) if side]
+    states = 1
+    for side in sides:
+        _number(side.modulus, lowest=1)
+        states *= side.modulus
+        for symbol, weight in side.weights:
+            _number(abs(weight))
+            if symbol not in alphabet:
+                raise PromptError("A counted symbol is not in the alphabet.")
+    _number(read.number)
+    if states > MAX_OCCURRENCE_STATES:
+        raise PromptError(f"This comparison needs more than {MAX_OCCURRENCE_STATES} states. Use smaller moduli.")
+
+
+def _check_affixes(target: str, symbols: int) -> None:
+    first, _, shortest = target.partition(":")
+    k = _number(first, lowest=1)
+    least = _number(shortest, lowest=k)
+    if k > MAX_PATTERN_LENGTH or symbols ** (2 * k) * (least + 1) > MAX_OCCURRENCE_STATES:
+        raise PromptError(f"Comparing the first and last {k} symbols needs too many states. Use a smaller number.")
+
+
+def _check_window(target: str, alphabet) -> None:
+    parts = target.split(":")
+    if len(parts) != 3 or not parts[0]:
+        raise PromptError("This condition about a place for a pattern is incomplete.")
+    pattern, before, after = parts[0], _number(parts[1]), _number(parts[2])
+    if len(pattern) > MAX_PATTERN_LENGTH or any(symbol not in alphabet for symbol in pattern):
+        raise PromptError("The pattern does not fit the alphabet.")
+    if (before + len(pattern) + 1) * len(pattern) * (after + 2) > MAX_OCCURRENCE_STATES:
+        raise PromptError(f"This needs more than {MAX_OCCURRENCE_STATES} states. Use smaller numbers.")
+
+
 def check_spec(spec) -> None:
     """Reject a LogicSpec tree that is too large, or has unusable numbers."""
     conditions = 0
@@ -50,6 +117,16 @@ def check_spec(spec) -> None:
         else:
             conditions += 1
             _check_atom(node.logic_type, node.target or "")
+            if node.logic_type == "SAME_AFFIXES":
+                _check_affixes(node.target or "", len(node.alphabet))
+            if node.logic_type == "OCCURS_WITHIN":
+                _check_window(node.target or "", node.alphabet)
+            if node.logic_type == "COUNT_COMPARE":
+                _check_comparison(node.target or "", node.alphabet)
+            if node.logic_type == "BLOCKS":
+                _check_blocks(node.target or "", node.alphabet)
+            if node.logic_type == "SHORT_PALINDROME":
+                _check_palindrome(int(node.target), len(node.alphabet))
         if conditions + len(stack) > 2 * MAX_CONDITIONS:
             break
     if conditions > MAX_CONDITIONS or stack:
@@ -60,7 +137,7 @@ def _check_atom(logic_type: str, target: str) -> None:
     pattern = target.rpartition(":")[0] if logic_type.endswith("_OCCURRENCES") else target
     if len(pattern) > MAX_PATTERN_LENGTH:
         raise PromptError(f"Patterns longer than {MAX_PATTERN_LENGTH} symbols are not supported.")
-    if logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH"):
+    if logic_type in ("EXACT_LENGTH", "MIN_LENGTH", "MAX_LENGTH", "SHORT_PALINDROME"):
         _number(target)
     elif logic_type in ("DIVISIBLE_BY", "NOT_DIVISIBLE_BY"):
         _number(target, lowest=1)

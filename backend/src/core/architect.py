@@ -2,6 +2,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 
+from . import blocks, counts
 from .dfa_builders import (
     build_count_mod_k_dfa,
     build_divisible_by_dfa,
@@ -13,8 +14,13 @@ from .dfa_builders import (
     build_min_length_dfa,
     build_no_consecutive_dfa,
     build_product_even_dfa,
+    build_count_compare_dfa,
+    build_occurs_within_dfa,
+    build_same_affixes_dfa,
     build_count_difference_dfa,
     build_digit_sum_dfa,
+    build_short_palindrome_dfa,
+    build_blocks_dfa,
     build_followed_by_dfa,
     build_not_before_dfa,
     build_occurrences_dfa,
@@ -40,7 +46,8 @@ BUILDABLE_TYPES = frozenset({
     "EVEN_COUNT", "ODD_COUNT", "MIN_COUNT", "MAX_COUNT", "DIVISIBLE_BY", "NOT_DIVISIBLE_BY",
     "EVEN_NUMBER", "PRODUCT_EVEN", "PRODUCT_ODD",
     "VALUE_MOD", "SYMBOL_AT", "SYMBOL_AT_END", "MIN_OCCURRENCES", "MAX_OCCURRENCES",
-    "SAME_ENDS",
+    "SAME_ENDS", "SHORT_PALINDROME", "BLOCKS", "COUNT_COMPARE",
+    "SAME_AFFIXES", "OCCURS_WITHIN",
     "FOLLOWED_BY", "NOT_BEFORE", "VALUE_MIN", "VALUE_MAX", "COUNT_DIFF_MOD", "SUM_MOD",
 })
 
@@ -139,12 +146,25 @@ def estimate_states_for_spec(spec: LogicSpec) -> int:
         return 2
     if lt == "SAME_ENDS":
         return 1 + 2 * len(spec.alphabet)
+    if lt == "BLOCKS":
+        return len(build_blocks_dfa(spec.alphabet, blocks.decode(t))["states"])
+    if lt == "SHORT_PALINDROME":  # its size has no short formula; building it is cheap within the limit
+        return len(build_short_palindrome_dfa(spec.alphabet, int(t))["states"])
     if lt == "FOLLOWED_BY":
         return len(t) + 1
     if lt == "NOT_BEFORE":
         return 3
     if lt in ("VALUE_MIN", "VALUE_MAX"):
         return int(t) + 2
+    if lt == "SAME_AFFIXES":  # as with blocks, building it is cheap within the limit
+        k, least = (int(part) for part in t.split(":"))
+        return len(build_same_affixes_dfa(spec.alphabet, k, least)["states"])
+    if lt == "OCCURS_WITHIN":
+        pattern, before, after = t.split(":")
+        return (int(before) + len(pattern) + 1) * len(pattern) * (int(after) + 2)
+    if lt == "COUNT_COMPARE":
+        comparison = counts.decode(t)
+        return comparison.left.modulus * (comparison.right.modulus if comparison.right else 1)
     if lt in ("COUNT_DIFF_MOD", "SUM_MOD"):
         return max(2, int(t.split(":")[-1]))
     if lt == "VALUE_MOD":
@@ -220,6 +240,22 @@ class ArchitectAgent:
             return build_product_even_dfa(alphabet)
         if logic_type == "SAME_ENDS":
             return build_same_ends_dfa(alphabet)
+        if logic_type == "SHORT_PALINDROME":
+            return build_short_palindrome_dfa(alphabet, int(t))
+        if logic_type == "BLOCKS":
+            raw = build_blocks_dfa(alphabet, blocks.decode(t))
+            return self.product_engine.minimize(DFA(**raw)).model_dump()
+        if logic_type == "SAME_AFFIXES":
+            k, least = (int(part) for part in t.split(":"))
+            raw = build_same_affixes_dfa(alphabet, k, least)
+            return self.product_engine.minimize(DFA(**raw)).model_dump()
+        if logic_type == "OCCURS_WITHIN":  # "pattern:before:after"
+            pattern, before, after = t.split(":")
+            raw = build_occurs_within_dfa(alphabet, pattern, int(before), int(after))
+            return self.product_engine.minimize(DFA(**raw)).model_dump()
+        if logic_type == "COUNT_COMPARE":
+            raw = build_count_compare_dfa(alphabet, counts.decode(t))
+            return self.product_engine.minimize(DFA(**raw)).model_dump()
         if logic_type == "FOLLOWED_BY":  # "first:then"
             first, then = t.split(":")
             return build_followed_by_dfa(alphabet, first, then)
@@ -231,12 +267,13 @@ class ArchitectAgent:
             return build_count_difference_dfa(alphabet, first, second, int(k_str))
         if logic_type in ("VALUE_MIN", "VALUE_MAX", "SUM_MOD"):
             # these read the i-th symbol as the digit i
+            if logic_type == "SUM_MOD":  # "r:k"; a sum needs digits, not a number base
+                DeterministicValidator._digits(alphabet)
+                r_str, k_str = t.split(":")
+                return build_digit_sum_dfa(alphabet, int(k_str), int(r_str))
             base, digit = DeterministicValidator._radix(alphabet)
             if base != len(alphabet) or any(digit[sym] != i for i, sym in enumerate(alphabet)):
                 raise ValueError("A number needs a base: binary, ternary, octal, decimal or hexadecimal.")
-            if logic_type == "SUM_MOD":  # "r:k"
-                r_str, k_str = t.split(":")
-                return build_digit_sum_dfa(alphabet, int(k_str), int(r_str))
             return build_value_bound_dfa(alphabet, int(t), logic_type == "VALUE_MIN")
         if logic_type == "VALUE_MOD":  # "r:k"
             r_str, k_str = t.split(":")

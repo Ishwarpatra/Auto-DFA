@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from . import blocks, counts
 from .limits import (
     MAX_ALPHABET, MAX_CONDITIONS, MAX_NUMBER, MAX_PATTERN_LENGTH, MAX_PRODUCT_CELLS, MAX_PROMPT_LENGTH,
     PromptError, check_spec,
@@ -99,6 +100,15 @@ def _restore(text: str, quoted: List[str]) -> str:
     return re.sub(r"\u00a7(\d+)\u00a7", lambda m: f"'{quoted[int(m.group(1))]}'", text)
 
 
+# "over a,b" and "over a and b", without the braces
+_ONE = r"[0-9a-z](?!\w)"
+_AFTER_LIST = (r"that|which|who|where|whose|such|in|with|without|having|starting|ending|containing|beginning"
+               r"|starts?|ends?|contains?|has|have|is|are|of|do|does|not")
+_PLAIN_LIST = (rf"(?<!length )(?<!value )\bover (?:the )?(?:(?:input )?alphabet (?:of )?|(?:symbols|letters|digits) )?"
+               rf"(?P<list>{_ONE}(?:\s*(?:,\s*(?:and )?|\band )\s*{_ONE})+)\s*,?"
+               rf"(?=\s*(?:$|[;:.)]|(?:(?:and|or|but) )?(?:{_AFTER_LIST})\b|(?:strings?|words?)\b))")
+
+
 def _take_alphabets(text: str, quoted: List[str]) -> Tuple[str, List[List[str]]]:
     """Remove alphabet declarations from the text and return them."""
     declared: List[List[str]] = []
@@ -114,6 +124,15 @@ def _take_alphabets(text: str, quoted: List[str]) -> Tuple[str, List[List[str]]]
         declared.append(list(NAMED_ALPHABETS[match.group("name").lower()]))
         return " "
 
+    def plain_list(match):
+        symbols = re.split(r"(?:\s|,|\band\b)+", match["list"])
+        declared.append(list(dict.fromkeys(symbols)))
+        return " "
+
+    def unary(match):
+        declared.append([match["x"]])
+        return match["lead"]
+
     def of_symbols(match):
         if re.search(r"\b(?:start|end|begin|contain|includ|with|has|have)", match["lead"], re.I):
             return match.group(0)
@@ -121,6 +140,8 @@ def _take_alphabets(text: str, quoted: List[str]) -> Tuple[str, List[List[str]]]
         declared.append(list(dict.fromkeys(symbols)))
         return match["lead"] + match["noun"]
 
+    text = _sub(r"^(?P<lead>(?:[a-z]+ )*?(?:strings?|words?) )of (?:the (?:symbol|letter) )?(?P<x>[0-9a-z])(?:'?s)? "
+                r"(?=whose length\b)", unary, text)
     text = _sub(
         r"^(?P<lead>(?:[a-z]+ )*?)(?P<noun>strings?|words?) (?:of|consisting of|made (?:up )?of|composed of) "
         r"(?:the (?:symbols|letters|digits) )?(?:(?P<x>[0-9a-z])'?s and (?P<y>[0-9a-z])'?s|0 and 1),?"
@@ -130,6 +151,7 @@ def _take_alphabets(text: str, quoted: List[str]) -> Tuple[str, List[List[str]]]
         r"(?:\b(?:for|in)\s+(?:all\s+)?strings?\s+)?(?:\b(?:over|on|using|with|in|for)\s+)?"
         r"(?:(?:the|an?)\s+)?(?:input\s+)?(?:(?:alphabet|sigma|\u03a3)\s*(?:is\s+|of\s+|=\s*)?)?"
         r"\{([^{}]*)\}\s*,?", braces, text)
+    text = _sub(_PLAIN_LIST, plain_list, text)
     header = rf"(?P<name>{_NAMES})(?:\s+(?:strings|system|alphabet|digits?|numbers?))?"
     text = _sub(rf"\b(?:in|for|over|on|using)\s+(?:(?:the|an?)\s+)?(?:in\s+)?{header}\s*,", named, text)
     text = _sub(rf"\b(?:over|on|using)\s+(?:(?:the|an?)\s+)?(?P<name>{_NAMES})\s+alphabet\b", named, text)
@@ -224,6 +246,9 @@ def _unify_phrasing(text: str) -> str:
     text = _sub(r"\b(every|each) (?=(?:occurrence of )?(?:\u00a7\d+\u00a7|zero|one|[0-9]+|[abc]+|[a-z])(?:'s)? "
                 r"(?:is |must be )?(?:immediately |directly )?followed\b)", r"\1~ ", text)
     text = _sub(r"\blength (?:is )?(?:other than|not (?:equal to|is)) (?=\d)", "length is not ", text)
+    place = r" as (?:(?:a|an|the|its) )?\S+ (?:symbol|letter|character|digit|bit)"
+    text = _sub(rf"\b((?:with|has|have|having) [0-9a-z]{place}(?: from (?:the )?end)?) and (?=[0-9a-z]{place})",
+                r"\1 and with ", text)
     text = _sub(r"\b(?:with|has|have|having) (\u00a7\d+\u00a7|[0-9a-z]+) as (?:(?:a|an|the|its) )?(prefix|suffix)\b",
                 r"with \2 \1", text)
     text = _sub(r"\b(?:with|has|have|having) ([0-9a-z]|\u00a7\d+\u00a7) as (?:(?:a|an|the|its) )?"
@@ -258,6 +283,13 @@ def _unify_phrasing(text: str) -> str:
     text = _sub(r"\b(?:in )?(?:the )?range \[ ?(\d+) ?, ?(\d+) ?\]", r"<\1:\2>", text)
     text = _sub(r"\bbut not\b", "and not", text)
     text = _sub(r",? \bbut\b ", " and but ", text)
+    # "the number of a plus the number of b, mod 3, is 2"
+    text = _sub(r", (mod~? \d+), ", r" \1 ", text)
+    text = _sub(r"\btotal (?=length\b)", "", text)
+    # before the split on "and": the difference is one quantity
+    text = _sub(r"\b(?:the )?difference between ((?:the )?number of \S+) and ((?:the )?number of \S+)"
+                r"(?= (?:is )?(?:even|odd|divisible|(?:a )?multiple)\b)", r"\1 minus \2", text)
+    text = _sub(rf"\blength (?:of )?({_NUM}) to ({_NUM})\b", r"length <\1:\2>", text)
     text = _sub(r", ?(and|or)\b", r" \1", text)
     return _tidy(text)
 
@@ -329,6 +361,7 @@ class Atom:
     exception: bool = False        # "except the empty string"
     then: str = ""                 # the second symbol or pattern of a rule about order
     pattern: str = ""              # pattern or counted symbol
+    detail: str = ""               # a comparison of counts, as core.counts writes it
     low: Optional[int] = None
     high: Optional[int] = None
     base: Optional[str] = None     # alphabet implied by "binary numbers ..."
@@ -386,6 +419,19 @@ _END_VERB = (
     r"|(?:(?:has|have|having|with) (?:the |a )?)?suffix(?:ed (?:by|with))?"
     r"|right-anchored by|last (?:symbol|letter|character|digit|bit) is)"
 )
+
+
+# sums of counts: "the number of a plus twice the number of b"
+_TERM = rf"(?:(?:twice|thrice|{_NUM} times) )?(?:the )?number of {_ONE}(?:'?s)?"
+_SUM = rf"{_TERM}(?: (?:plus|minus) {_TERM})*"
+_ONE_TERM = (rf"(?:(?P<sign>plus|minus) )?(?:(?P<mult>twice|thrice|{_NUM}(?= times))(?: times)? )?"
+             rf"(?:the )?number of (?P<sym>{_ONE})(?:'?s)?")
+_COMPARE_WORDS = {"": "=", "equal to": "=", "the same as": "=", "exactly": "=", "fewer than": "<",
+                  "more than": ">", "at least": ">=", "at most": "<="}
+_TAIL = (rf"(?:(?P<parity>even|odd)|{_MULTIPLE} (?P<k>\d+)"
+         rf"|(?:(?P<op>equal to|the same as|exactly|fewer than|more than|at least|at most) )?(?P<right>.+))")
+_ENDLESS_COUNTS = ("Comparing counts themselves is not a regular language, so no DFA exists for it. Comparing their "
+                   "remainders is: try \"number of a mod 3 is less than number of b mod 3\".")
 
 
 def _form(text: str) -> str:
@@ -581,12 +627,74 @@ class _Clause:
             atom.base = m["nbase"]
             return atom
 
+        def weights(text):
+            found = []
+            for term in re.finditer(_ONE_TERM, text, re.I):
+                mult = (term["mult"] or "").lower()
+                weight = 3 if mult == "thrice" else self.number(mult) if mult else 1
+                found.append((self.symbol(term["sym"]), -weight if (term["sign"] or "").lower() == "minus" else weight))
+            if len({symbol for symbol, _ in found}) != len(found):
+                _fail("Name each symbol once in a sum of counts.")
+            return tuple(found)
+
+        def modulus(text):
+            value = self.number(text)
+            if value == 0:
+                _fail("A remainder modulo 0 is not defined.")
+            return value
+
+        def compare(m):
+            tail = re.fullmatch(_TAIL, m["tail"], re.I)
+            if not tail:
+                return None
+            left = weights(m["left"])
+            plain = len(left) == 1 and left[0][1] == 1
+            k = modulus(m["m"]) if m["m"] else None
+            right, number, op = None, 0, "="
+            if tail["parity"] or tail["k"]:
+                # one count, or a difference divisible by n, has a rule of its own
+                if k or len(left) < 2 or (tail["k"] and [w for _, w in left] == [1, -1]):
+                    return None
+                k = modulus(tail["k"]) if tail["k"] else 2
+                number = int((tail["parity"] or "").lower() == "odd")
+            else:
+                if not (m["verb"] or tail["op"]):
+                    return None
+                op = _COMPARE_WORDS[(tail["op"] or "").lower()]
+                other = re.fullmatch(rf"(?P<sum>{_SUM})(?: mod~? (?P<m>\d+))?", tail["right"], re.I)
+                if other:
+                    if not (k and other["m"]):
+                        _fail(_ENDLESS_COUNTS)
+                    right = counts.Side(weights(other["sum"]), modulus(other["m"]))
+                else:
+                    if not (k and re.fullmatch(_NUM, tail["right"], re.I)) or (plain and op == "="):
+                        return None
+                    number = self.number(tail["right"])
+                    if number >= k:
+                        _fail(f"A remainder after dividing by {k} must be smaller than {k}.")
+            comparison = counts.Comparison(counts.Side(left, k), op, right, number)
+            named = [symbol for symbol, _ in left + (right.weights if right else ())]
+            return Atom("COMPARE", pattern="".join(dict.fromkeys(named)), detail=counts.encode(comparison))
+
+        def product_of(m):
+            first, second = self.symbol(m["x"]), self.symbol(m["y"])
+            if first == second:
+                _fail("Name two different symbols.")
+            return Atom("TIMES", pattern=first, then=second, low=int(m["p"].lower() == "odd"))
+
         return [
+            # sums and comparisons of counts
+            (rf"{_HAVE}(?P<left>{_SUM})(?: mod~? (?P<m>\d+))? (?P<verb>is )?(?P<tail>.+)", compare),
+            (rf"{_HAVE}(?:the )?number of (?P<x>{_ONE})(?:'?s)? times (?:the )?number of (?P<y>{_ONE})(?:'?s)? "
+             rf"(?:is )?(?P<p>even|odd)", product_of),
             # order of symbols
             (rf"(?:every~|each~) (?:occurrence of )?(?P<x>{_WORD})(?:'s)? (?:is |must be )?(?:immediately |directly )?"
              rf"followed (?:immediately |directly )?by (?:(?:a|an|the) )?(?P<y>{_WORD})", followed),
             (rf"(?:(?:all|every) (?:of )?(?:the )?)?(?P<x>{_MANY})'?s (?:(?:come|appear|occur) before|precede) "
              rf"(?:(?:all|any) (?:of )?(?:the )?)?(?P<y>{_MANY})'?s", in_order("ORDERED")),
+            # "all a come before all b": the singular says it only with "all" on both sides
+            (rf"all (?:of )?(?:the )?(?P<x>{_MANY})(?:'?s)? (?:(?:come|appear|occur) before|precede) "
+             rf"all (?:of )?(?:the )?(?P<y>{_MANY})(?:'?s)?", in_order("ORDERED")),
             # runs
             (rf"{_HAVE}at most (?P<k>two|three|[2-9]) consecutive {_SYM}", max_run),
             (rf"{_HAVE}(?:a )?(?:run|block) of at least (?P<k>{_NUM}) (?:consecutive )?{_SYM}", long_run),
@@ -757,7 +865,7 @@ class _Clause:
             negated, text = True, text[:inner.start()] + inner[1] + text[inner.end():]
 
         if re.fullmatch(r"(?:(?:is|are) )?(?:(?:a|an) )?palindromes?", text, re.I):
-            _fail("Palindromes are not a regular language, so no DFA exists for them.")
+            return Atom("PALINDROME", negated=negated, explicit_not=negated)
 
         if noun.startswith("number"):
             value_parity = re.fullmatch(r"(?:is |are )?(odd|even)", text, re.I)
@@ -957,12 +1065,12 @@ _ENDS_IN_A_SYMBOL = r"(?:^| )(?:\u00a7\d+\u00a7|[0-9]+|[abc]+|[a-z]|zeroe?|one)(
 _NAMES_VALUE = (r"\b(?:values?|integers?|numbers(?! of)|(?:binary|decimal|ternary|octal|hexadecimal|hex) (?:number|multiple)"
                 r"|represent\w*|encod\w*|strings?|inputs?|words?)\b")
 _QUANTITIES = ("LENGTH", "LENGTH_MOD", "COUNT", "PARITY", "COUNT_MOD", "PRODUCT", "BARE_BOUND", "BARE_COUNT",
-               "BARE_PLURAL", "OCCURS", "DIFF", "DIGIT_SUM")
+               "BARE_PLURAL", "OCCURS", "DIFF", "DIGIT_SUM", "COMPARE", "TIMES")
 _COUNTED = ("COUNT", "PARITY", "COUNT_MOD", "CONSECUTIVE", "OCCURS", "MAX_RUN")
 # Clauses that say by themselves what they are about.
-_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "DIFFERENT_ENDS", "EVERYTHING",
+_COMPLETE = ("STARTS", "ENDS", "CONTAINS", "LENGTH", "LENGTH_MOD", "PRODUCT", "SAME_ENDS", "DIFFERENT_ENDS", "PALINDROME", "EVERYTHING",
              "SYMBOL_AT", "SYMBOL_AT_END",
-             "FOLLOWED", "ORDERED", "PRECEDES", "DIFF", "DIGIT_SUM", "VALUE_BOUND")
+             "FOLLOWED", "ORDERED", "PRECEDES", "DIFF", "DIGIT_SUM", "VALUE_BOUND", "COMPARE", "TIMES")
 _FRAGMENTS = ("BARE_START", "BARE_END", "BARE_SAME", "BARE_DIFFERENT", "BARE_BOUND", "BARE_COUNT", "BARE_PLURAL", "BARE_OBJECT")
 
 
@@ -1167,16 +1275,79 @@ def _conventional_alphabet(used: List[str]) -> List[str]:
     return sorted(digits | letters)
 
 
+_TAIL_START = r"^,? (?:with|and|where|such that|having|of|whose) "
+_ENDLESS_PALINDROMES = ("Palindromes of any length are not a regular language, so no DFA exists for them. "
+                        "With a length limit one does: try \"palindromes of length 3\".")
+
+
+def _limit_palindromes(operator: str, atoms: List[Atom]) -> None:
+    """A palindrome condition can be built only beside an upper limit on the length."""
+    palindromes = [a for a in atoms if a.kind == "PALINDROME"]
+    limits = [a.high for a in atoms if a.kind == "LENGTH" and a.high is not None and not a.negated]
+    if palindromes and limits and operator == "AND":
+        for atom in palindromes:
+            atom.high = min(limits)
+
+
+def _shaped(text: str, quoted: List[str], declared: List[List[str]]) -> Optional[LogicSpec]:
+    """The spec of a request written as blocks in order, or None if it is not one."""
+    lead = _prefix_of(_LEAD_IN, text)
+    shape = blocks.read(text[lead.end():].strip(" ,:"), quoted)
+    if shape is None:
+        return None
+    if shape.binary:
+        declared = declared + [list(NAMED_ALPHABETS["binary"])]
+    alternatives = shape.alternatives
+    used = list(dict.fromkeys(c for each in alternatives for block in each for c in block.word))
+    if declared:
+        if any(set(d) != set(declared[0]) for d in declared):
+            _fail("The request names two different alphabets.")
+        alphabet = declared[0]
+        missing = [c for c in used if c not in alphabet]
+        if missing:
+            _fail(f"'{missing[0]}' is not in the alphabet {{{', '.join(alphabet)}}}.")
+    elif not used:
+        _fail("Name the alphabet, for example \"over {1,2,3}\".")
+    else:
+        alphabet = _conventional_alphabet(used) if set(used) <= set("01abc") else used
+    if not alternatives:  # in non-decreasing order: a block for each symbol in turn
+        alternatives = [[blocks.Block(c, 0, None) for c in sorted(alphabet)]]
+
+    def node(logic_type, target=None, children=None):
+        return LogicSpec(logic_type=logic_type, target=target, alphabet=list(alphabet), children=children or [])
+
+    shapes = [node("BLOCKS", blocks.encode(each)) for each in alternatives]
+    spec = shapes[0] if len(shapes) == 1 else node("OR", children=shapes)
+    if shape.tail:
+        if len(shapes) > 1:
+            _fail("It is not clear which alternative the last condition belongs to.")
+        rest = re.sub(_TAIL_START, "", shape.tail)
+        operator, atoms = _conditions(_body(f"strings with {_sub(r'^(?:the )?total ', '', rest)}"), quoted)
+        if operator != "AND" and len(atoms) > 1:
+            _fail("Join the conditions after the blocks with \"and\".")
+        _alphabet(atoms, [list(alphabet)])
+        spec = node("AND", children=shapes + [_spec(atom, alphabet) for atom in atoms])
+    check_spec(spec)
+    _check_satisfiable(spec)
+    return spec
+
+
 def _check_satisfiable(spec: LogicSpec) -> None:
     """
     Refuse an "and" that no string satisfies: in English it was meant as something
     else. A search that runs out of room proves nothing and lets the spec through.
     """
+    if not _has_a_string(spec):
+        _fail(_NO_STRING)
+
+
+def _has_a_string(spec: LogicSpec) -> bool:
+    """False only when the whole machine was walked and nothing is accepted."""
     start, step, accepts = DeterministicValidator()._reference(spec, spec.alphabet)
     seen, queue = {start}, [start]
     for state in queue:
         if accepts(state):
-            return
+            return True
         for symbol in spec.alphabet:
             following = step(state, symbol)
             if following not in seen:
@@ -1184,8 +1355,8 @@ def _check_satisfiable(spec: LogicSpec) -> None:
                 queue.append(following)
         # twice what the builder accepts: anything bigger is refused there
         if len(seen) * len(spec.alphabet) > 2 * MAX_PRODUCT_CELLS:
-            return
-    _fail(_NO_STRING)
+            return True
+    return False
 
 
 def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
@@ -1230,7 +1401,11 @@ def _alphabet(atoms: List[Atom], declared: List[List[str]]) -> List[str]:
     bases = [set(digits) for digits in NAMED_ALPHABETS.values()] if declared else [{"0", "1"}]
     if "POWER" in kinds and set(alphabet) != {"0", "1"}:
         _fail("Powers of 2 are only supported for binary strings.")
-    if kinds & {"DIVISIBLE", "REMAINDER", "VALUE_BOUND", "DIGIT_SUM"} and set(alphabet) not in bases:
+    # a sum of digits needs digits, not a base: "over 1,2,3" will do once the alphabet is stated
+    summable = bool(declared) and all(c.isdigit() for c in alphabet)
+    needs_base = {"DIVISIBLE", "REMAINDER", "VALUE_BOUND"} if summable else {
+        "DIVISIBLE", "REMAINDER", "VALUE_BOUND", "DIGIT_SUM"}
+    if kinds & needs_base and set(alphabet) not in bases:
         _fail("Divisibility needs a number base. Use binary, ternary, octal, decimal or hexadecimal digits.")
     if "PRODUCT" in kinds and not all(c.isdigit() for c in alphabet):
         _fail("The product of the symbols is only defined for digit alphabets.")
@@ -1250,6 +1425,14 @@ def _spec(atom: Atom, alphabet: List[str]) -> LogicSpec:
     kind, pattern, low, high = atom.kind, atom.pattern, atom.low, atom.high
     if kind == "EVERYTHING":
         return negate(node("MIN_LENGTH", "0"))
+    if kind == "PALINDROME":
+        # over one symbol every string reads the same both ways
+        if len(alphabet) == 1:
+            return negate(node("MIN_LENGTH", "0"))
+        if high is None:
+            _fail(_ENDLESS_PALINDROMES)
+        check_spec(node("SHORT_PALINDROME", str(high)))
+        return negate(node("SHORT_PALINDROME", str(high)))
     if kind in ("SAME_ENDS", "DIFFERENT_ENDS", "BALANCED"):
         if len(alphabet) > 2:
             same = node("SAME_ENDS")
@@ -1291,6 +1474,16 @@ def _spec(atom: Atom, alphabet: List[str]) -> LogicSpec:
         return negate(node("COUNT_DIFF_MOD", f"{pattern}:{atom.then}:{high}"))
     if kind == "DIGIT_SUM":
         return negate(node("SUM_MOD", f"{low}:{high}"))
+    if kind == "COMPARE":
+        comparison = counts.decode(atom.detail)
+        if atom.negated:
+            comparison = comparison._replace(op=counts.OPPOSITE[comparison.op])
+        return node("COUNT_COMPARE", counts.encode(comparison))
+    if kind == "TIMES":
+        # a product is odd only if both counts are, and even as soon as one is
+        odd = bool(low) != atom.negated
+        each = [node("ODD_COUNT" if odd else "EVEN_COUNT", symbol) for symbol in (pattern, atom.then)]
+        return node("AND" if odd else "OR", children=each)
     if kind == "VALUE_BOUND":
         limits = [node(f"VALUE_{end}", str(value)) for end, value in (("MIN", low), ("MAX", high)) if value is not None]
         return negate(limits[0] if len(limits) == 1 else node("AND", children=limits))
@@ -1425,6 +1618,10 @@ _BARE_GROUP = (
     r"(?:starts?|starting|begins?|beginning|ends?|ending|contains?|containing|has|have|having)\b")
 
 
+_SHARED_LENGTH = (r"((?:(?:all|the) )?(?:binary )?(?:strings?|words?) of length (?:(?:at least|at most|exactly) )?\d+) "
+                  r"(?:that|which) (?=(?:starts?|begins?|ends?|contains?|has|have)\b)")
+
+
 def _two_groups(body: str) -> Optional[Tuple[str, str]]:
     """
     "A and B, or C and D": the comma says how the conditions group. Only that shape,
@@ -1481,6 +1678,38 @@ def _balanced(body: str) -> Optional[Atom]:
     return Atom("BALANCED", pattern=found["x"], base="binary" if found["base"] else None)
 
 
+def _say_in_full(body: str) -> str:
+    """Write out the words a sentence leaves out, where only one reading is possible."""
+    # "length is divisible by 3 but not by 5", "... or by 7"
+    body = _sub(r"\b(length (?:is )?divisible by \d+) (or|and)( not)? by (\d+)$", r"\1 \2 length is\3 divisible by \4", body)
+    # "length leaves remainder 1 when divided by 3 or by 5"
+    body = _sub(r"\b(length mod~ \d+ is (\d+)) (or|and) by (\d+)$", r"\1 \3 length mod~ \4 is \2", body)
+    body = _sub(r"\b(length (?:is )?(?:divisible by \d+|mod~ \d+ is \d+)) (or|and) (?=mod~ \d+ is \d+$)",
+                r"\1 \2 length ", body)
+    # "strings of length at least 4 with second symbol is b and ..."
+    body = _sub(rf"^((?:strings?|words?) of length (?:(?:at least|at most|exactly) )?\d+) "
+                rf"(?=with (?:{'|'.join(_PLACES)}) )", r"\1 and ", body)
+    # "with an odd number of a that start with b"
+    return _sub(r"^((?:(?:all|the) )?(?:(?:binary )?(?:strings?|words?) )?with (?:an? )?(?:even|odd) number of "
+                r"(?:\u00a7\d+\u00a7|[0-9a-z])(?:'?s)?) (?:that|which) (?=(?:starts?|ends?|begins?|contains?)\b)",
+                r"\1 and ", body)
+
+
+def _not_either(body: str) -> str:
+    """
+    "do not contain 00 or 11" is read as neither one. Only where the sentence ends in
+    the list of patterns and nothing earlier could be the start of another reading.
+    """
+    pattern = r"(?:\u00a7\d+\u00a7|[0-9]+|[abc]+)"
+    found = re.fullmatch(
+        rf"(?P<head>.*?)(?P<verb>\b(?:do|does) not (?:contain|include)|\bnot (?:containing|including)) "
+        rf"(?:either )?(?P<list>{pattern}(?: or {pattern})+)", body, re.I)
+    if not found or re.search(rf"{_NEGATION}|\bor\b", found["head"], re.I):
+        return body
+    listed = re.split(r" or ", found["list"], flags=re.I)
+    return found["head"] + " and ".join(f"{found['verb']} {each}" for each in listed)
+
+
 def _body(text: str) -> str:
     """The conditions of a request, in the forms the rules read."""
     body = _unify_phrasing(text)
@@ -1511,7 +1740,143 @@ def _body(text: str) -> str:
                                     r"(?:strings?|words?|numbers?|integers?|inputs?|sequences?)", before, re.I)
         if not only_subject and not re.search(r"(?:^| )(?:and|or)$", before, re.I):
             body = before + " and" + body[cut.start():]
-    return _neither(_spread_divisors(_separate_conditions(body)))
+    # "palindromes of length 3" is "strings that are palindromes and have length 3"
+    body = _sub(r"^((?:(?:all|the) )?(?:binary )?)palindromes\b", r"\1strings that are palindromes", body)
+    body = _sub(r"\bpalindromes (?:of|with|having) (?=(?:a )?length\b)", "palindromes and have ", body)
+    return _not_either(_neither(_spread_divisors(_separate_conditions(_say_in_full(body)))))
+
+
+_STRINGS = (r"(?:(?:all|the) )?(?:(?P<base>binary) )?(?:(?:strings?|words?) )?"
+            r"(?:(?:where|in which|in that|such that) )?")
+_ALTERNATE = rf"{_STRINGS}(?:the )?(?P<x>{_ONE})(?:'?s)? and (?:the )?(?P<y>{_ONE})(?:'?s)? alternate"
+_NEIGHBOURS = (rf"{_STRINGS}(?:every|each) (?P<x>{_ONE}) has (?:an? )?(?P<y>{_ONE}) (?:just|immediately|directly) "
+               rf"(?:(?P<side>before|after|before and after) it)"
+               rf"(?: and (?:an? )?(?P<z>{_ONE}) (?:just|immediately|directly) after it)?")
+_LENGTH_SUM = (r"(?:(?:all|the) )?(?:strings?|words?) whose length is (?:of the form )?"
+               r"(?P<p>\d+) ?\*? ?(?P<i>[ijkmn]) ?\+ ?(?P<q>\d+) ?\*? ?(?P<j>[ijkmn])"
+               r"(?:,? (?:where|for) [ijkmn](?: ?, ?| and )[ijkmn] (?:are |is )?at least 0)?")
+
+
+_PIECE = r"(?:\u00a7\d+\u00a7|[0-9]+|[abc]+)"
+_AROUND = r"(?:(?:symbols?|characters?|letters?|digits?|bits?) )?"
+_WINDOW = (rf"{_STRINGS}(?:(?:that|which) )?(?:contain|containing|with|have|having) (?:(?:a|an|the) )?(?:substring )?"
+           rf"(?P<pat>{_PIECE}) (?:(?:that|which) has |with )?at least (?P<before>{_NUM}) {_AROUND}before (?:it )?"
+           rf"and at most (?P<after>{_NUM}) {_AROUND}after(?: it)?")
+_UNITS = r"(?:symbols|letters|characters|digits|bits)"
+_SAME_AFFIX = (rf"{_STRINGS}(?:of length (?:(?P<cmp>at least|at most|exactly) )?(?P<n>\d+) (?:and )?)?"
+               rf"(?:(?:whose|where|in which|such that) )?(?:the )?first (?P<k>{_NUM}) {_UNITS} "
+               rf"(?:(?:are )?(?:the same as|equal to|equal|identical to|match(?:es)?)|is|are) "
+               rf"the last(?: (?P<again>{_NUM}))?(?: {_UNITS})?")
+_SAME_BLOCK = (rf"{_STRINGS}(?:(?:that|which) )?(?:begins?|starts?) and ends? with the same "
+               rf"(?:block|substring|string) of (?P<k>{_NUM})(?: or (?P<other>{_NUM}))? "
+               rf"(?:symbols?|letters?|characters?|digits?|bits?)")
+_NOTHING = rf"{_STRINGS}(?:no (?:strings?|words?)(?: (?:are|is) accepted)?|(?:the )?empty (?:language|set))"
+# the length named twice, the second time ruling out what the first forces: the exam's empty language
+_NEVER = (rf"{_STRINGS}(?:whose )?length (?:is )?divisible by (?P<a>\d+) and (?:the |whose )?length "
+          rf"(?:is )?not divisible by (?P<b>\d+)")
+_ALL_BUT = (rf"(?:all|every|any) (?:(?P<base>binary) )?(?:strings?|words?) (?:except|other than|apart from) "
+            rf"(?:for )?(?P<named>the (?:strings?|words?) )?(?P<list>{_PIECE}(?:(?: and | or |, ?){_PIECE})*)")
+
+
+def _whole_sentence(body: str, quoted: List[str], declared: List[List[str]]) -> Optional[LogicSpec]:
+    """The spec of a sentence that has to be read in one piece, or None."""
+    reader = _Clause(quoted)
+
+    def node(alphabet, logic_type, target=None, children=None):
+        return LogicSpec(logic_type=logic_type, target=target, alphabet=list(alphabet), children=children or [])
+
+    found = re.fullmatch(_ALTERNATE, body, re.I)
+    if found:
+        x, y = reader.symbol(found["x"]), reader.symbol(found["y"])
+        alphabet = _alphabet([Atom("CONTAINS", pattern=x + y, base=found["base"])], declared)
+        if x == y or set(alphabet) != {x, y}:
+            _fail("\"Alternate\" is read for two symbols that make up the whole alphabet.")
+        return node(alphabet, "AND", children=[node(alphabet, "NOT_CONTAINS", c * 2) for c in (x, y)])
+
+    found = re.fullmatch(_NEIGHBOURS, body, re.I)
+    if found:
+        x, y = reader.symbol(found["x"]), reader.symbol(found["y"])
+        side = found["side"].lower()
+        z = reader.symbol(found["z"]) if found["z"] else y
+        if found["z"] and side != "before":
+            return None
+        if x in (y, z):
+            _fail("Name two different symbols.")
+        alphabet = _alphabet([Atom("CONTAINS", pattern=x + y + z, base=found["base"])], declared)
+        rules = []
+        if side.startswith("before"):
+            rules += [("NOT_STARTS_WITH", x)] + [("NOT_CONTAINS", s + x) for s in alphabet if s != y]
+        if "after" in side or found["z"]:
+            rules += [("NOT_ENDS_WITH", x)] + [("NOT_CONTAINS", x + s) for s in alphabet if s != z]
+        return node(alphabet, "AND", children=[node(alphabet, *rule) for rule in dict.fromkeys(rules)])
+
+    found = re.fullmatch(_LENGTH_SUM, body, re.I)
+    if found:
+        if not declared or len(declared[0]) != 1 or found["i"] == found["j"]:
+            _fail("A length such as 2i+5k is read for strings of one symbol, for example "
+                  "\"strings of a whose length is 2i+5k\".")
+        alphabet = _alphabet([Atom("LENGTH")], declared)
+        steps = [reader.number(found["p"]), reader.number(found["q"])]
+        if not all(1 <= step <= MAX_PATTERN_LENGTH for step in steps):
+            _fail(f"Each step in the length must be between 1 and {MAX_PATTERN_LENGTH}.")
+        return node(alphabet, "BLOCKS", blocks.encode([blocks.Block(alphabet[0] * step, 0, None) for step in steps]))
+
+    found = re.fullmatch(_WINDOW, body, re.I)
+    if found:
+        pattern = reader.text_of(found["pat"])
+        alphabet = _alphabet([Atom("CONTAINS", pattern=pattern, base=found["base"])], declared)
+        return node(alphabet, "OCCURS_WITHIN",
+                    f"{pattern}:{reader.number(found['before'])}:{reader.number(found['after'])}")
+
+    found = re.fullmatch(_SAME_AFFIX, body, re.I)
+    if found:
+        k = reader.number(found["k"])
+        if k == 0 or (found["again"] and reader.number(found["again"]) != k):
+            _fail("Compare the same number of symbols at both ends, for example "
+                  "\"the first two symbols equal the last two\".")
+        alphabet = _alphabet([Atom("LENGTH", base=found["base"])], declared)
+        same = node(alphabet, "SAME_AFFIXES", f"{k}:{k}")
+        if not found["n"]:
+            return same
+        low, high = reader.bounds(found["cmp"], reader.number(found["n"]))
+        return node(alphabet, "AND", children=[same, _spec(Atom("LENGTH", low=low, high=high), alphabet)])
+
+    found = re.fullmatch(_SAME_BLOCK, body, re.I)
+    if found:
+        sizes = [reader.number(n) for n in (found["k"], found["other"]) if n]
+        if not all(1 <= k <= MAX_PATTERN_LENGTH for k in sizes):
+            _fail("A block has at least one symbol.")
+        alphabet = _alphabet([Atom("LENGTH", base=found["base"])], declared)
+        # two blocks, one at each end, that share no symbol
+        each = [node(alphabet, "SAME_AFFIXES", f"{k}:{2 * k}") for k in sizes]
+        return each[0] if len(each) == 1 else node(alphabet, "OR", children=each)
+
+    found = re.fullmatch(_NOTHING, body, re.I)
+    if found:
+        if not declared and not found["base"]:
+            _fail("Name the alphabet, for example \"no strings over {a,b} are accepted\".")
+        alphabet = _alphabet([Atom("LENGTH", base=found["base"])], declared)
+        return node(alphabet, "NOT", children=[node(alphabet, "MIN_LENGTH", "0")])
+
+    found = re.fullmatch(_NEVER, body, re.I)
+    if found:
+        a, b = reader.number(found["a"]), reader.number(found["b"])
+        if not (a and b and a % b == 0):
+            return None
+        alphabet = _alphabet([Atom("LENGTH", base=found["base"])], declared)
+        return node(alphabet, "AND", children=[
+            node(alphabet, "LENGTH_MOD", f"0:{a}"),
+            node(alphabet, "NOT", children=[node(alphabet, "LENGTH_MOD", f"0:{b}")])])
+
+    found = re.fullmatch(_ALL_BUT, body, re.I)
+    listed = [reader.text_of(p) for p in re.split(r" and | or |, ?", found["list"])] if found else []
+    # "except 11" alone could also mean "except those containing 11"
+    if found and (found["named"] or len(listed) > 1):
+        alphabet = _alphabet([Atom("CONTAINS", pattern="".join(listed), base=found["base"])], declared)
+        others = [node(alphabet, "NOT", children=[
+            node(alphabet, "BLOCKS", blocks.encode([blocks.Block(word, 1, 1)]))]) for word in listed]
+        return others[0] if len(others) == 1 else node(alphabet, "AND", children=others)
+    return None
 
 
 def parse_prompt(prompt: str) -> LogicSpec:
@@ -1532,6 +1897,9 @@ def parse_prompt(prompt: str) -> LogicSpec:
     text = re.sub(r"[\s.!?]+$", "", text)
     text, quoted = _hide_quotes(text)
     text, declared = _take_alphabets(text, quoted)
+    shaped = _shaped(text, quoted, declared)
+    if shaped is not None:
+        return shaped
     shared = re.search(_SHARED_ADJACENCY, text, re.I)
     if shared:
         _fail(f"It is not clear whether \"{shared['words'].lower()}\" belongs to both counts. Say what must appear "
@@ -1539,19 +1907,38 @@ def parse_prompt(prompt: str) -> LogicSpec:
     if re.search(r"\b(?:every|each) (?:run|block)s?\b", text, re.I):
         _fail("\"Every run\" does not say what the strings must do. To require one, write "
               "\"contains a run of at least 3 0s\".")
+    length = re.match(_SHARED_LENGTH, text, re.I)
     groups = _two_groups(text)
+    half: List[Atom] = []
+    if not groups and length:
+        groups = _two_groups("strings that " + text[length.end():])
+        if groups:
+            _, half = _conditions(_body(length[1]), quoted)
     if groups:
         (_, first), (_, second) = (_conditions(_body(part), quoted) for part in groups)
-        alphabet = _alphabet(first + second, declared)
+        alphabet = _alphabet(first + second + half, declared)
         spec = LogicSpec(logic_type="OR", alphabet=list(alphabet), children=[
             LogicSpec(logic_type="AND", alphabet=list(alphabet), children=[_spec(a, alphabet) for a in group])
             for group in (first, second)])
         check_spec(spec)
         for group in spec.children:
             _check_satisfiable(group)
+        # "of length at least 4 that ..., or ..." may cover one half or both. It is read
+        # only where both halves force that length anyway, so either reading is the same.
+        for atom in half:
+            longer = LogicSpec(logic_type="NOT", alphabet=list(alphabet), children=[_spec(atom, alphabet)])
+            if any(_has_a_string(LogicSpec(logic_type="AND", alphabet=list(alphabet), children=[group, longer]))
+                   for group in spec.children):
+                _fail("It is not clear whether the length is meant for both halves. Please state it in each one.")
         return spec
 
     body = _body(text)
+    whole = _whole_sentence(body, quoted, declared)
+    if whole is not None:
+        check_spec(whole)
+        if not any(re.fullmatch(asked, body, re.I) for asked in (_NOTHING, _NEVER)):  # empty on request
+            _check_satisfiable(whole)
+        return whole
     balanced = _balanced(re.sub(r"\u00a7(\d+)\u00a7", lambda m: quoted[int(m[1])], body))
     if balanced:
         alphabet = _alphabet([balanced], declared)
@@ -1570,6 +1957,7 @@ def parse_prompt(prompt: str) -> LogicSpec:
 
     operator, atoms = _conditions(body, quoted)
     alphabet = _alphabet(atoms, declared)
+    _limit_palindromes(operator, atoms)
     children = [_spec(atom, alphabet) for atom in atoms]
     spec = children[0] if len(children) == 1 else LogicSpec(
         logic_type=operator, alphabet=list(alphabet), children=children)

@@ -10,5 +10,5 @@ export const EXAMPLE_GROUPS = [
 // Sentences it refuses, with the reason it gives, word for word.
 export const REFUSED = [
   { sentence: "strings with more 1s than 0s", reason: "Comparing how often two symbols occur is not a regular language, so no DFA exists for it." },
-  { sentence: "does not contain 101 or 010", reason: "It is not clear how far the \"not\" reaches. Please repeat it for each condition." },
+  { sentence: "does not start with 101 or 010", reason: "It is not clear how far the \"not\" reaches. Please repeat it for each condition." },
 ];
